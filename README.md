@@ -44,11 +44,22 @@ ans * 2                         uses the last result
 
 ## Install
 
-The signed APK is at `dist/Calculator-1.0.0.apk` (arm64 phones, Android 8.0+, targets Android 17).
-Copy it to the phone and open it, or with the phone connected over USB (Nushell):
+### Install and update with Obtainium
+
+[Obtainium](https://github.com/ImranR98/Obtainium) installs the APK straight from GitHub Releases and notifies you of new versions. With Obtainium installed, tap:
+
+[<img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="54">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/matias-saavedra-g/Calculator)
+
+Or open Obtainium, tap **Add app** and paste `https://github.com/matias-saavedra-g/Calculator` as the source URL.
+
+### Manual install
+
+Download the signed APK (arm64 phones, Android 8.0+, targets Android 17) from the
+[latest release](https://github.com/matias-saavedra-g/Calculator/releases/latest), copy it to the phone and open it,
+or with the phone connected over USB (Nushell):
 
 ```nu
-^adb install -r dist/Calculator-1.0.0.apk
+^adb install -r Calculator-1.1.0.apk
 ```
 
 ## Build
