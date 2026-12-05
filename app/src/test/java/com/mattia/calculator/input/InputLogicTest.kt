@@ -91,3 +91,67 @@ class CompletionsTest {
         assertEquals("int x^2 from ", Completions.apply("int x^2", 7, from).text)
     }
 }
+
+class LatexCompletionTest {
+    @Test fun backslashWordCompletesLatexCommand() {
+        val s = Completions.suggest("\\fr", 3)
+        assertEquals("frac", s.first().label)
+        val g = Completions.ghost("\\fr", 3, emptyList(), s)!!
+        val e = Completions.applyGhost("\\fr", g)
+        assertEquals("\\frac{}{}", e.text)
+        assertEquals(6, e.caret)                      // inside the first {}
+    }
+
+    @Test fun backslashGreekName() {
+        val e = Completions.apply("2\\alp", 5, Completions.suggest("2\\alp", 5).first())
+        assertEquals("2\\alpha", e.text)
+    }
+
+    @Test fun noMathWordsAfterBackslash() =
+        assertTrue(Completions.suggest("\\si", 3).all { it.kind == Completion.Kind.Latex })
+
+    @Test fun bareBackslashSuggestsNothing() = assertTrue(Completions.suggest("x \\", 3).isEmpty())
+}
+
+class LibraryTest {
+    private fun item(label: String) = Library.TABS.flatMap { t -> t.sections.flatMap { it.items } }.first { it.label == label }
+
+    @Test fun symbolIsInsertedAtCaretNotReplacingTheWord() {
+        val e = Library.insert("2x", 2, 2, item("α"))
+        assertEquals("2xα", e.text)
+        assertEquals(3, e.caret)
+    }
+
+    @Test fun insertsInTheMiddleAndReplacesSelection() {
+        val e = Library.insert("a + b", 4, 5, item("π"))
+        assertEquals("a + π", e.text)
+        assertEquals(5, e.caret)
+    }
+
+    @Test fun functionPutsCaretInsideParens() {
+        val e = Library.insert("2 + ", 4, 4, Completions.FUNCTIONS.first { it.label == "sqrt" })
+        assertEquals("2 + sqrt()", e.text)
+        assertEquals(9, e.caret)
+    }
+
+    @Test fun commandGetsSpaceWhenGluedToText() {
+        val from = Completions.KEYWORDS.first { it.label == "from" }
+        assertEquals("int x^2 from ", Library.insert("int x^2", 7, 7, from).text)
+        assertEquals("int x^2 from ", Library.insert("int x^2 ", 8, 8, from).text)
+    }
+
+    @Test fun latexTemplateCaret() {
+        val e = Library.insert("", 0, 0, Completions.LATEX.first { it.hint == "definite integral" })
+        assertEquals("\\int_{}^{} \\,dx", e.text)
+        assertEquals("\\int_{", e.text.substring(0, e.caret))
+        val m = Library.insert("", 0, 0, Completions.LATEX.first { it.label == "pmatrix" })
+        assertEquals("\\begin{pmatrix} ", m.text.substring(0, m.caret))
+    }
+
+    @Test fun every_tab_has_items_and_unique_keys() {
+        for (t in Library.TABS) {
+            assertTrue(t.title, t.sections.all { it.items.isNotEmpty() })
+            for (s in t.sections) assertEquals(s.title, s.items.size, s.items.map { it.label }.toSet().size)
+        }
+    }
+}

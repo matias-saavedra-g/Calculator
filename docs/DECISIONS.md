@@ -43,9 +43,14 @@ Enter runs the full analysis and stores it in history.
   calculation "tape" (newest at the bottom, right next to where you type, like a terminal), one input
   panel, one accessory bar. Default M3 typography; results in `headlineSmall`, inputs in monospace so
   `x^2` and brackets read clearly.
-* Components follow M3 guidance: *suggestion chips* for dynamically generated completions, a *filled
-  icon button* for the primary action (↵), a *filled tonal icon button* for Tab, *modal bottom sheets*
-  for search and help, *dropdown menus* for overflow and per-entry actions, *snackbars* for confirmations.
+* Components follow M3 guidance: a *filled icon button* for the primary action (↵), a *filled tonal
+  icon button* for Tab, an *icon toggle button* + floating card with *secondary tabs* for the library,
+  *modal bottom sheets* for search and help, *dropdown menus* for overflow and per-entry actions,
+  *snackbars* for confirmations.
+* **Library instead of a chip row** (2026-12-05): the scrolling row of completion chips was replaced
+  by one library button that opens a TI-Nspire-style catalog. It's a floating card over the history
+  rather than a bottom sheet: a modal sheet would take focus and close the keyboard, and the card makes
+  it obvious you haven't left the screen. Completions are still there, through the ghost text and Tab.
 * **Edge-to-edge** (mandatory when targeting 35+) with proper inset handling. **Predictive back** is
   enabled. Android 13+ themed (monochrome) launcher icon.
 * **State-based `BasicTextField`** (`TextFieldState`), the current API: the old value/`VisualTransformation`
@@ -101,7 +106,17 @@ APK Signature Scheme v2 (minSdk 26 doesn't need v1). See BUILD.md.
 * "Calculator" in the text-selection menu of other apps (`ACTION_PROCESS_TEXT`).
 * `sinx` → `sin(x)` phone shortcut (found while testing with real Gboard key taps).
 
-## 11. Things deliberately left out
+## 11. LaTeX input: a translator in front of the parser
+
+LaTeX is rewritten into the engine's own syntax (`latex()` in `calc_engine.py`) before the Wolfram
+translator and `clean()` run, the same way Wolfram Language is handled. SymPy's `parse_latex` was not
+used: it needs the ANTLR runtime (or Lark), returns bare expressions without the natural-language
+handlers (no `+ C`, no numeric fallback for definite integrals, no labels), and fails on partial input
+while you type. The translator only runs when the input contains `\`, `^{` or `_{`, so existing input
+cannot change meaning. A big operator that starts the input (`\int`, `\sum`, `\lim`, `\frac{d}{dx}`)
+becomes the matching command (`int … from … to …`) so it gets the same answers as typed input.
+
+## 12. Things deliberately left out
 
 Custom keypad (against the brief), cloud sync, accounts, analytics, ads, network permission (none
 requested), plots, units, step-by-step solutions. These are good candidates for later.

@@ -67,7 +67,9 @@ _split = split_symbols_custom(lambda s: s not in NS and _token_splittable(s))
 T = (convert_xor,) + standard_transformations + (
     _split, implicit_multiplication, implicit_application, function_exponentiation, rationalize)
 
-_ALLOWED = re.compile(r"[0-9A-Za-z_\s+\-*/^%().,=<>!|\[\]]*")
+# Greek letters are ordinary variable names (α, θ, Ω ...). π is not: clean() turns it into pi.
+GREEK = "Α-Ωα-ωϑϕϵ"
+_ALLOWED = re.compile(r"[0-9A-Za-z_\s+\-*/^%().,=<>!|\[\]" + GREEK + "]*")
 PREF = "xyztuvwabcnmkrs"
 
 
@@ -222,6 +224,316 @@ def wolfram(s):
     return s.replace("==", "=")
 
 
+# ------------------------------------------------------------- LaTeX subset
+# Only used when the input contains a backslash (or `^{` / `_{`), so plain and
+# Wolfram input never reach it. LaTeX is rewritten into the engine's own syntax:
+#   \frac{a}{b} -> ((a)/(b)),  \sqrt[n]{x} -> root(x, n),  x^{2y} -> x^(2y),  \alpha -> α
+# A big operator that starts the input becomes the natural-language command, so it
+# gets the same labels and fallbacks as typed input:
+#   \int_0^1 x^2\,dx -> int (x^2) dx from (0) to (1)
+#   \sum_{n=1}^{\infty} 1/n^2 -> sum (1/n^2) from n = (1) to (oo)
+#   \lim_{x \to 0} f -> limit of (f) as x -> 0,   \frac{d}{dx} f -> d/dx f
+# Elsewhere it becomes a SymPy constructor (Integral(...), Sum(...), ...).
+_TEX_GREEK = dict(zip(
+    "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron rho sigma tau "
+    "upsilon phi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega".split(),
+    "αβγδεζηθικλμνξορστυφχψωΓΔΘΛΞΠΣΥΦΨΩ"))
+_TEX_GREEK.update(varepsilon="ε", vartheta="θ", varphi="φ", varrho="ρ", varsigma="σ", varpi="π")
+_TEX_FUNCS = set("""sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh coth ln log exp
+arg max min gcd lcm det""".split())
+_TEX_WORDS = {
+    "cdot": "*", "times": "*", "ast": "*", "div": "/", "le": "<=", "leq": "<=", "leqslant": "<=",
+    "ge": ">=", "geq": ">=", "geqslant": ">=", "neq": "!=", "ne": "!=", "lt": "<", "gt": ">",
+    "to": "->", "rightarrow": "->", "longrightarrow": "->", "infty": "oo", "pi": "pi",
+    "circ": "deg", "degree": "deg", "mid": "|", "vert": "|", "lvert": "|", "rvert": "|", "|": "|",
+    "lfloor": "floor(", "rfloor": ")", "lceil": "ceiling(", "rceil": ")",
+    "%": "%", "{": "(", "}": ")", "lbrace": "(", "rbrace": ")",
+}
+_TEX_SKIP = set(""", ; : ! quad qquad displaystyle textstyle left right big Big bigg Bigg bigl bigr
+Bigl Bigr biggl biggr Biggl Biggr middle limits nolimits \\""".split()) | {" "}
+_TEX_STYLE = {"mathrm", "mathit", "mathbf", "mathsf", "mathnormal", "boldsymbol", "bm"}
+_TEX_TEXT = {"text", "textrm", "textit", "mbox", "operatorname"}
+_TEX_MATRIX = {"matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "smallmatrix", "array"}
+_TEX_D = r"(?:d|\\mathrm\s*\{\s*d\s*\}|\\operatorname\s*\{\s*d\s*\}|\\partial)"
+_TEX_DIFF = re.compile(r"(?<![A-Za-z_" + GREEK + r"])d\s*([A-Za-z" + GREEK + r"])(?![\w(])")
+
+
+def _tex_cmd(s, i):
+    """s[i] == '\\' -> (command name, index after it)."""
+    j = i + 1
+    if j < len(s) and s[j].isalpha():
+        while j < len(s) and s[j].isalpha():
+            j += 1
+        return s[i + 1:j], j
+    return s[i + 1:j + 1], j + 1          # \, \{ \\ ...
+
+
+def _tex_skip(s, i):
+    while i < len(s) and s[i] == " ":
+        i += 1
+    return i
+
+
+def _tex_arg(s, i):
+    """Next macro argument: {group}, \\command or one character -> (raw text, index after)."""
+    i = _tex_skip(s, i)
+    if i >= len(s):
+        raise Nope("missing LaTeX argument")
+    if s[i] == "{":
+        depth, j = 1, i + 1
+        while j < len(s) and depth:
+            if s[j] == "\\":
+                j += 2
+                continue
+            depth += {"{": 1, "}": -1}.get(s[j], 0)
+            j += 1
+        if depth:
+            raise Nope("unbalanced { }")
+        return s[i + 1:j - 1], j
+    if s[i] == "\\":
+        _, j = _tex_cmd(s, i)
+        return s[i:j], j
+    return s[i], i + 1
+
+
+def _tex_paren(s, i):
+    """Argument of a function such as \\log_b: (…), \\left(…\\right), {…} or one token."""
+    i = _tex_skip(s, i)
+    if s.startswith("\\left", i):
+        i = _tex_skip(s, i + 5)
+    if i < len(s) and s[i] == "(":
+        depth, j = 1, i + 1
+        while j < len(s) and depth:
+            depth += {"(": 1, ")": -1}.get(s[j], 0)
+            j += 1
+        if depth:
+            raise Nope("unbalanced ( )")
+        return _tex(s[i + 1:j - 1], False), j
+    m = re.compile(r"[\w.]+").match(s, i)
+    if m and s[i] != "{":
+        return m.group(), m.end()
+    raw, j = _tex_arg(s, i)
+    return _tex(raw, False), j
+
+
+def _tex_limits(s, j):
+    """Optional _{lo} and ^{hi} after \\int, \\sum, \\lim (any order) -> (lo, hi, index)."""
+    lo = hi = None
+    while True:
+        k = _tex_skip(s, j)
+        if s.startswith("\\limits", k) or s.startswith("\\nolimits", k):
+            j = _tex_cmd(s, k)[1]
+            continue
+        if k < len(s) and s[k] in "_^":
+            raw, j = _tex_arg(s, k + 1)
+            v = _tex(raw, False).strip()
+            if s[k] == "_":
+                lo = v
+            else:
+                hi = v
+            continue
+        return lo, hi, j
+
+
+def _tex_dfrac(a, b):
+    """\\frac{d}{dx}, \\frac{d^2}{dx^2}, \\frac{\\partial}{\\partial x} -> (variable, order)."""
+    m1 = re.fullmatch(r"\s*%s\s*(?:\^\s*\{?\s*(\d+)\s*\}?)?\s*" % _TEX_D, a)
+    m2 = re.fullmatch(r"\s*%s\s*([A-Za-z]|\\[A-Za-z]+)\s*(?:\^\s*\{?\s*(\d+)\s*\}?)?\s*" % _TEX_D, b)
+    if not (m1 and m2):
+        return None
+    var = m2.group(1)
+    if var.startswith("\\"):
+        var = _TEX_GREEK.get(var[1:])
+        if not var:
+            return None
+    return var, int(m1.group(1) or m2.group(2) or 1)
+
+
+def _tex_split_d(body):
+    """'x^2 dx + 1' -> ('x^2', 'x', ' + 1'): the integrand ends at the top-level differential."""
+    depth = 0
+    for k, ch in enumerate(body):
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        elif ch == "d" and depth == 0:
+            m = _TEX_DIFF.match(body, k)
+            if m:
+                return body[:k].strip() or "1", m.group(1), body[m.end():]
+    return body.strip() or "1", None, ""
+
+
+def _tex(s, top):
+    """Translate a LaTeX fragment. `top`: s is the whole input (big operators may become commands)."""
+    out, i, n = "", 0, len(s)
+    while i < n:
+        c = s[i]
+        if c == "{":
+            raw, i = _tex_arg(s, i)
+            out += "(" + _tex(raw, False) + ")"
+            continue
+        if c == "}":
+            raise Nope("unbalanced { }")
+        if c == "&":
+            raise Nope("& is only allowed inside a matrix")
+        if c in "^_":
+            raw, i = _tex_arg(s, i + 1)
+            inner = _tex(raw, False).strip()
+            if c == "_":
+                if not re.fullmatch(r"\w+", inner):
+                    raise Nope("unsupported subscript _{%s}" % raw)
+                out += "_" + inner                       # x_{12} -> x_12 (one variable)
+            elif inner == "deg":
+                out += " deg "                           # 90^\circ
+            elif re.fullmatch(r"\d+|[^\W\d]|[+-]", inner):
+                out += "^" + inner
+            else:
+                out += "^(" + inner + ")"
+            continue
+        if c != "\\":
+            out += c
+            i += 1
+            continue
+
+        name, j = _tex_cmd(s, i)
+        lead = top and not out.strip()
+        rest = lambda k: _tex(s[k:], False).strip()
+
+        if name in _TEX_SKIP:
+            if name in ("left", "right") and j < n and s[j] == ".":
+                j += 1                                   # \left. … \right|
+            out += " " if name in (",", ";", ":", " ", "quad", "qquad", "\\") else ""
+            i = j
+        elif name in _TEX_GREEK:
+            out += _TEX_GREEK[name]
+            i = j
+        elif name in _TEX_WORDS:
+            out += " %s " % _TEX_WORDS[name]
+            i = j
+        elif name in ("frac", "dfrac", "tfrac", "cfrac"):
+            a, j = _tex_arg(s, j)
+            b, j = _tex_arg(s, j)
+            d = _tex_dfrac(a, b)
+            if not d:
+                out += "((%s)/(%s))" % (_tex(a, False), _tex(b, False))
+                i = j
+                continue
+            var, order = d
+            body = rest(j)
+            if not body:
+                raise Nope("d/d%s needs an expression after it" % var)
+            if lead:
+                sup = "^%d" % order if order > 1 else ""
+                return "d%s/d%s%s %s" % (sup, var, sup, body)
+            return out + "Derivative(%s, (%s, %d))" % (body, var, order)
+        elif name == "sqrt":
+            k = _tex_skip(s, j)
+            index = None
+            if k < n and s[k] == "[":
+                e = s.find("]", k)
+                if e < 0:
+                    raise Nope("unbalanced [ ]")
+                index, j = _tex(s[k + 1:e], False), e + 1
+            a, i = _tex_arg(s, j)
+            out += "root(%s, %s)" % (_tex(a, False), index) if index else "sqrt(%s)" % _tex(a, False)
+        elif name in ("binom", "dbinom", "tbinom"):
+            a, j = _tex_arg(s, j)
+            b, i = _tex_arg(s, j)
+            out += "binomial(%s, %s)" % (_tex(a, False), _tex(b, False))
+        elif name == "log" and s[_tex_skip(s, j):_tex_skip(s, j) + 1] == "_":
+            raw, j = _tex_arg(s, _tex_skip(s, j) + 1)
+            base = _tex(raw, False).strip()
+            named = {"10": "log10", "2": "log2", "e": "ln"}.get(base)
+            if named:
+                out += " %s " % named
+                i = j
+            else:
+                arg, i = _tex_paren(s, j)
+                out += " log(%s, %s) " % (arg, base)
+        elif name in _TEX_FUNCS:
+            out += " %s " % name
+            i = j
+        elif name in _TEX_STYLE:
+            raw, i = _tex_arg(s, j)
+            out += _tex(raw, False)                      # \mathrm{d}x -> dx
+        elif name in _TEX_TEXT:
+            raw, i = _tex_arg(s, j)
+            out += " %s " % raw
+        elif name in ("int", "intop"):
+            lo, hi, j = _tex_limits(s, j)
+            if (lo is None) != (hi is None):
+                raise Nope("a definite integral needs both limits")
+            body, var, after = _tex_split_d(_tex(s[j:], False))
+            if lead and not after.strip():
+                return "int (%s)%s%s" % (body, " d" + var if var else "",
+                                         " from (%s) to (%s)" % (lo, hi) if lo is not None else "")
+            v = var or "x"
+            spec = "(%s, %s, %s)" % (v, lo, hi) if lo is not None else v
+            return out + "Integral(%s, %s)" % (body, spec) + after
+        elif name in ("sum", "prod"):
+            lo, hi, j = _tex_limits(s, j)
+            if lo is None or hi is None:
+                raise Nope("\\%s needs limits, e.g. \\%s_{n=1}^{10}" % (name, name))
+            var, a = [p.strip() for p in lo.split("=", 1)] if "=" in lo else (None, lo)
+            body = rest(j)
+            if not body:
+                raise Nope("\\%s needs an expression after its limits" % name)
+            if lead:
+                frm = "%s = (%s)" % (var, a) if var else "(%s)" % a
+                return "%s (%s) from %s to (%s)" % (name, body, frm, hi)
+            return out + "%s(%s, (%s, %s, %s))" % ("Sum" if name == "sum" else "Product", body, var or "n", a, hi)
+        elif name == "lim":
+            lo, _, j = _tex_limits(s, j)
+            m = re.fullmatch(r"\s*(\S+?)\s*->\s*(.+)", lo or "")
+            if not m:
+                raise Nope("\\lim needs a limit point, e.g. \\lim_{x \\to 0}")
+            var, target = m.group(1), re.sub(r"\^\(?([+-])\)?$", r"\1", m.group(2).strip())
+            body = rest(j)
+            if not body:
+                raise Nope("\\lim needs an expression after it")
+            if lead:
+                return "limit of (%s) as %s -> %s" % (body, var, target)
+            return out + "Limit(%s, %s, %s)" % (body, var, target.rstrip("+-"))
+        elif name == "begin":
+            env, j = _tex_arg(s, j)
+            env = env.strip()
+            if env not in _TEX_MATRIX:
+                raise Nope("unsupported LaTeX environment %s" % env)
+            end = s.find("\\end{%s}" % env, j)
+            if end < 0:
+                raise Nope("missing \\end{%s}" % env)
+            body, i = s[j:end], end + len("\\end{%s}" % env)
+            if env == "array":
+                body = re.sub(r"^\s*\{[^{}]*\}", "", body)   # column spec {cc}
+            rows = [r for r in re.split(r"\\\\", body.replace("\\hline", "")) if r.strip()]
+            cells = "[%s]" % ", ".join("[%s]" % ", ".join(_tex(c, False).strip() for c in r.split("&")) for r in rows)
+            if env == "vmatrix":
+                if not lead:
+                    raise Nope("a vmatrix determinant must start the input")
+                out += "det "
+            out += cells
+        else:
+            raise Nope("unsupported LaTeX command \\%s" % name)
+    return out
+
+
+def latex(s):
+    """Rewrite LaTeX math into the engine's syntax; returns s unchanged when it isn't LaTeX."""
+    t = s.strip()
+    for a, b in (("$$", "$$"), ("$", "$"), ("\\(", "\\)"), ("\\[", "\\]")):
+        if len(t) > len(a) + len(b) and t.startswith(a) and t.endswith(b):
+            t = t[len(a):-len(b)].strip()
+            break
+    if "\\" not in t and not re.search(r"[\^_]\s*\{", t):
+        return t if t != s.strip() else s
+    out = _tex(t, True)
+    out = re.sub(r"\s+", " ", out)
+    out = re.sub(r"\s+(?=[\^_)\],])", "", out)
+    out = re.sub(r"(?<=[(\[])\s+", "", out)
+    return out.strip()
+
+
 # ------------------------------------------------------------------ parsing
 def clean(q):
     s = q.strip().rstrip("?").strip()
@@ -250,7 +562,8 @@ def clean(q):
     s = re.sub(r"[A-Za-z_]+", fix_case, s).strip()
     # Phone-friendly function application (as Wolfram Alpha does):
     #   sinx -> sin(x),  lnx -> ln(x),  cos2x -> cos(2x),  sinhx -> sinh(x);  sinh / sin(x) untouched
-    s = re.sub(r"\b([a-z]+)(\d*(?:\.\d+)?)([a-z])?\b", _fn_apply, s)
+    #   sinθ -> sin(θ)
+    s = re.sub(r"\b([a-z]+)(\d*(?:\.\d+)?)([a-zΑ-Ωα-ωϑϕϵ])?\b", _fn_apply, s)
     return s
 
 
@@ -265,6 +578,8 @@ def _fn_apply(m):
     letters, digits, var = m.group(1), m.group(2), m.group(3)
     if digits and var:                       # cos2x
         return "%s(%s%s)" % (letters, digits, var) if letters in _FN1 else w
+    if var and not var.isascii():            # sinθ (an ASCII letter is never split off here)
+        return "%s(%s)" % (letters, var) if letters in _FN1 else w
     if digits or var:
         return w
     for fn in _FN1:                          # sinx, lnx, sinhx
@@ -327,7 +642,7 @@ def pretty(s):
     s = re.sub(r"\bpi\b", "π", s)
     s = re.sub(r"\bI\b", "i", s)
     s = re.sub(r"\bE\b", "e", s)
-    s = re.sub(r"(?<![\^\w.])(\d+)\*(?=[A-Za-zπ(])", r"\1", s)
+    s = re.sub(r"(?<![\^\w.])(\d+)\*(?=[A-Za-zπ(" + GREEK + "])", r"\1", s)
     return s
 
 
@@ -430,7 +745,7 @@ def parse_rels(part, loc):
 def do_solve(text, vars_text=None):
     loc, want = {}, None
     if vars_text:
-        names = [n for n in re.findall(r"[A-Za-z]\w*", vars_text) if n != "and"]
+        names = [n for n in re.findall(r"[A-Za-z" + GREEK + r"]\w*", vars_text) if n != "and"]
         loc = {n: sp.Symbol(n) for n in names}
         want = [loc[n] for n in names]
     rels = []
@@ -796,11 +1111,11 @@ def interpret(s, raw):
     SUMK = r"(sum|summation|product|prod)"
     TO = r"\s*(?:\.\.|\s+to\s+)\s*"
     # sum f from n=a to b   |  sum f for n = a..b
-    m = fm(SUMK + r"\s+(?:of\s+)?(.+?),?\s+(?:from|for)\s+([a-z])\s*=\s*(.+?)" + TO + r"(.+)")
+    m = fm(SUMK + r"\s+(?:of\s+)?(.+?),?\s+(?:from|for)\s+([a-zΑ-Ωα-ωϑϕϵ])\s*=\s*(.+?)" + TO + r"(.+)")
     if m:
         return h_sum(m.group(1).lower(), m.group(2), m.group(3), m.group(4), m.group(5))
     # sum f, n, a, b   (Maxima / Wolfram-like argument order)
-    m = fm(SUMK + r"\s+(?:of\s+)?(.+?),\s*([a-z])\s*,\s*(.+?)\s*,\s*(.+)")
+    m = fm(SUMK + r"\s+(?:of\s+)?(.+?),\s*([a-zΑ-Ωα-ωϑϕϵ])\s*,\s*(.+?)\s*,\s*(.+)")
     if m:
         return h_sum(m.group(1).lower(), m.group(2), m.group(3), m.group(4), m.group(5))
     # sum 1 to 100  |  sum of all numbers between 1 and 100  |  sum 1..99 step 2
@@ -817,47 +1132,47 @@ def interpret(s, raw):
     m = fm(SUMK + r"\s+(?:of\s+)?\[?\s*([^\[\]]+?,[^\[\]]+?)\s*\]?")
     if m:
         return h_list(m.group(1).lower(), m.group(2))
-    m = fm(r"(?:solve\s+)?(.+?)[,;]?\s+(?:solve\s+)?for\s+([a-z]\w*(?:\s*(?:,|and)\s*[a-z]\w*)*)")
+    m = fm(r"(?:solve\s+)?(.+?)[,;]?\s+(?:solve\s+)?for\s+([a-zΑ-Ωα-ωϑϕϵ]\w*(?:\s*(?:,|and)\s*[a-zΑ-Ωα-ωϑϕϵ]\w*)*)")
     if m:
         return do_solve(m.group(1), m.group(2))
     m = fm(r"solve\s+(.+)")
     if m:
         return do_solve(m.group(1))
-    m = fm(r"d(?:\^(\d+))?/d([a-z])(?:\^\d+)?\s*(?:of\s+)?(.+)")
+    m = fm(r"d(?:\^(\d+))?/d([a-zΑ-Ωα-ωϑϕϵ])(?:\^\d+)?\s*(?:of\s+)?(.+)")
     if m:
         return h_deriv(m.group(3), m.group(2), int(m.group(1) or 1))
     m = fm(r"(?:(first|second|third|fourth|\d+)(?:st|nd|rd|th)?\s+)?(?:partial\s+)?(?:derivative|differentiate|diff|derive)\s+(?:of\s+)?(.+?)"
-           r"(?:\s+(?:with\s+respect\s+to|wrt)\s+([a-z]))?(?:\s+(?:at|when|where)\s+(.+))?")
+           r"(?:\s+(?:with\s+respect\s+to|wrt)\s+([a-zΑ-Ωα-ωϑϕϵ]))?(?:\s+(?:at|when|where)\s+(.+))?")
     if m:
         n = m.group(1)
         n = int(n) if n and n.isdigit() else ORD.get(n and n.lower(), 1)
         return h_deriv(m.group(2), m.group(3), n, m.group(4))
     INT = r"(?:definite\s+|indefinite\s+)?(?:integrate|integral|antiderivative|int)"
-    DV = r"(?:(?:\s+|(?<=[\d)]))d([a-z]))?"
+    DV = r"(?:(?:\s+|(?<=[\d)]))d([a-zΑ-Ωα-ωϑϕϵ]))?"
     # int_0^1 x^2 dx   |  int_(0)^(pi) sin x
     m = fm(INT + r"_\s*(\([^()]*\)|[^\s^]+)\s*\^\s*(\([^()]*\)|[^\s(]+)\s+(?:of\s+)?(.+?)" + DV)
     if m:
         return h_integral(m.group(3), m.group(4), m.group(1), m.group(2))
     # int f, x   |  int f, x, a, b
-    m = fm(INT + r"\s+(?:of\s+)?(.+?),\s*([a-z])(?:\s*,\s*(.+?)\s*,\s*(.+))?")
+    m = fm(INT + r"\s+(?:of\s+)?(.+?),\s*([a-zΑ-Ωα-ωϑϕϵ])(?:\s*,\s*(.+?)\s*,\s*(.+))?")
     if m:
         return h_integral(m.group(1), m.group(2), m.group(3), m.group(4))
     # int f [dx] [wrt x] [from [x=]a to b | over a..b | x=a..b]
-    m = fm(INT + r"\s+(?:of\s+)?(.+?)" + DV + r"(?:\s+(?:with\s+respect\s+to|wrt)\s+([a-z]))?"
-           r"(?:,?\s+(?:from|for|over)\s+(?:([a-z])\s*=\s*)?(.+?)" + TO + r"(.+)"
-           r"|,?\s+([a-z])\s*=\s*(.+?)\s*\.\.\s*(.+))?")
+    m = fm(INT + r"\s+(?:of\s+)?(.+?)" + DV + r"(?:\s+(?:with\s+respect\s+to|wrt)\s+([a-zΑ-Ωα-ωϑϕϵ]))?"
+           r"(?:,?\s+(?:from|for|over)\s+(?:([a-zΑ-Ωα-ωϑϕϵ])\s*=\s*)?(.+?)" + TO + r"(.+)"
+           r"|,?\s+([a-zΑ-Ωα-ωϑϕϵ])\s*=\s*(.+?)\s*\.\.\s*(.+))?")
     if m:
         var = m.group(2) or m.group(3) or m.group(4) or m.group(7)
         a, b = (m.group(5), m.group(6)) if m.group(5) is not None else (m.group(8), m.group(9))
         return h_integral(m.group(1), var, a, b)
-    m = fm(r"lim(?:it)?\s+(?:of\s+)?(.+?),?\s+as\s+([a-z])\s*(?:->|to|approaches|goes\s+to|tends\s+to)\s*(.+)")
+    m = fm(r"lim(?:it)?\s+(?:of\s+)?(.+?),?\s+as\s+([a-zΑ-Ωα-ωϑϕϵ])\s*(?:->|to|approaches|goes\s+to|tends\s+to)\s*(.+)")
     if m:
         return h_limit(m.group(1), m.group(2), m.group(3))
-    m = fm(r"lim(?:it)?\s+(?:as\s+)?([a-z])\s*(?:->|to|approaches)\s*(\S+?)\s*(?:,|:|\s)\s*(?:of\s+)?(.+)")
+    m = fm(r"lim(?:it)?\s+(?:as\s+)?([a-zΑ-Ωα-ωϑϕϵ])\s*(?:->|to|approaches)\s*(\S+?)\s*(?:,|:|\s)\s*(?:of\s+)?(.+)")
     if m:
         return h_limit(m.group(3), m.group(1), m.group(2))
     m = fm(r"(?:taylor|maclaurin|power\s+series|series)(?:\s+series)?(?:\s+expansion)?\s+(?:of\s+)?(.+?)"
-           r"(?:\s+(?:at|around|about)\s+(?:([a-z])\s*=\s*)?(.+?))?(?:,?\s+(?:to\s+)?order\s+(\d+))?")
+           r"(?:\s+(?:at|around|about)\s+(?:([a-zΑ-Ωα-ωϑϕϵ])\s*=\s*)?(.+?))?(?:,?\s+(?:to\s+)?order\s+(\d+))?")
     if m:
         return h_series(m.group(1), m.group(2), m.group(3), m.group(4))
     m = fm(r"is\s+(.+?)\s+(?:a\s+)?prime(?:\s+number)?")
@@ -884,7 +1199,7 @@ def interpret(s, raw):
     if m:
         e = P(m.group(1))
         return [row(dec(e, 15), "Numeric value of %s" % fmt(e))]
-    m = fm(r"(.+?),?\s+(?:where|when|at|with|if|for)\s+([a-z]\w*\s*=.+)")
+    m = fm(r"(.+?),?\s+(?:where|when|at|with|if|for)\s+([a-zΑ-Ωα-ωϑϕϵ]\w*\s*=.+)")
     if m:
         subs = parse_assign(m.group(2), None)
         e = P(m.group(1), {k.name: k for k in subs})
@@ -939,7 +1254,7 @@ def evaluate_full(text, strict=False, ans=""):
             if not ans:
                 return False, [row("No previous answer", "`ans` refers to the last result in your history", raw)]
             src = re.sub(r"\bans\b", "(%s)" % ans, src)
-        s = clean(wolfram(src))
+        s = clean(wolfram(latex(src)))
     except Exception as exc:
         return False, [row("Couldn't interpret that", "%s: %s" % (type(exc).__name__, str(exc)[:120]), raw)]
     if strict and not plausible(raw, s):

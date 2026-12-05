@@ -100,3 +100,34 @@ Capitalised `Head[args]` calls are translated (lists `{…}` become matrices / s
 and functions `Sin[x]`, `Sqrt[x]`, `Log[x]`, `Exp[x]`, `ArcTan[x]`, `Abs[x]`, `Gamma[x]`, …
 Constants `Pi`, `E`, `I`, `Infinity`, `Degree`, `GoldenRatio`. Nested calls work:
 `1 + Integrate[x, {x, 0, 2}]` → `3`.
+
+## LaTeX
+
+Math written in LaTeX is accepted as typed. It's detected by a backslash (or `^{` / `_{`), so
+plain and Wolfram input are unaffected. Surrounding `$…$`, `$$…$$`, `\(…\)` and `\[…\]` are ignored.
+
+| Input | Result |
+|---|---|
+| `\frac{1}{2} + \frac{1}{3}` · `\sqrt{16}` · `\sqrt[3]{27}` · `2^{10}` | `5/6`, `4`, `3`, `1024` |
+| `e^{i\pi}` · `\left( \frac{1}{2} \right)^{2}` · `\left| -5 \right|` | `-1`, `1/4`, `5` |
+| `\int x^2\,dx` · `\int_0^1 x^2 \, dx` · `\int_{-\infty}^{\infty} e^{-x^2} \mathrm{d}x` | `x^3/3 + C`, `1/3`, `sqrt(π)` |
+| `\sum_{n=1}^{\infty} \frac{1}{n^2}` · `\prod_{k=1}^{5} k` | `π^2/6`, `120` |
+| `\lim_{x \to 0} \frac{\sin x}{x}` · `\lim_{x \to 0^+} \frac{1}{x}` | `1`, `∞` |
+| `\frac{d}{dx} x^3` · `\frac{d^2}{dx^2} x^4` · `\frac{\partial}{\partial y} x y^2` | `3x^2`, `12x^2`, `2x*y` |
+| `\sin^2 x + \cos^2 x` · `\log_{2} 8` · `\ln e^{3}` · `\binom{5}{2}` | `1`, `3`, `3`, `10` |
+| `x^2 \leq 4` · `3 \cdot 4 \times 2` · `6 \div 4` · `90^\circ` | `-2 ≤ x ≤ 2`, `24`, `3/2`, `π/2` |
+| `\begin{vmatrix} 1 & 2 \\ 3 & 4 \end{vmatrix}` · `\det \begin{pmatrix} … \end{pmatrix}` | determinant `-2` |
+| `\text{factor } x^2 - 1` | text is passed through as words |
+
+Supported: `\frac \dfrac \tfrac \sqrt \binom \int \sum \prod \lim \frac{d}{dx}`, `\left \right`,
+`\cdot \times \div \le \leq \ge \geq \neq \to \infty \pi \circ`, `\lfloor \rfloor \lceil \rceil`,
+`\sin \cos \tan \ln \log \log_b \exp …`, `\mathrm{} \text{} \operatorname{}`, every Greek letter
+(`\alpha` … `\Omega`), the spacing commands `\, \; \quad`, and `matrix pmatrix bmatrix vmatrix array`.
+An unknown command is reported (`unsupported LaTeX command \foo`) instead of guessed.
+Typing `\fr` + Tab completes `\frac{}{}`.
+
+## Greek letters
+
+`α β γ … ω` and `Γ Δ … Ω` (from the library, LaTeX, or a Greek keyboard) are ordinary variables:
+`solve 2θ - π = 0` → `θ = π/2`, `d/dθ sin(θ)^2`, `int cos θ dθ`, `λ^2 - 4 = 0`.
+`π` is the constant pi. Adjacent letters multiply as usual (`αx` = `α·x`).

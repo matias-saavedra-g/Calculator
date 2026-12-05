@@ -19,25 +19,44 @@ Autocorrect stays off, so they never replace what you type. Only tapping one ins
 ## The accessory bar (top of the keyboard)
 
 ```text
-[⇥]  (solve) (int) (sum) (d/dx) …   [↑] [↓] [🔍]
+[⇤⇥] [📚]                    [↑] [↓] [🔍]
 ```
 
 It sits in the layout directly above the IME (`imePadding`), so it moves with the keyboard.
 
-* **⇥ Tab:** accepts the gray **ghost** suggestion. With no ghost, it completes the current word
-  with the first chip. Hardware Tab and → at the end of the line do the same.
-* **Chips** (M3 *suggestion chips*): completions for the word at the caret.
-  * Empty input: starters `solve int sum d/dx lim factor sqrt() pi ans`.
+* **⇤⇥ Tab** (drawn like the Tab key of a physical keyboard): accepts the gray **ghost** suggestion.
+  With no ghost, it applies the best completion for the caret position. Hardware Tab and → at the
+  end of the line do the same. The completions behind the ghost and Tab:
   * While typing a word: prefix matches (exact case first, commands first at line start, then shorter
     labels), then fuzzy matches (`itg` → `integrate`). Capitalised words prefer Wolfram heads
-    (`Sq` → `Sqrt[]`).
+    (`Sq` → `Sqrt[]`). After a backslash only LaTeX names are offered (`\fr` → `\frac{}{}`,
+    `\alp` → `\alpha`).
   * After a space: context keywords. `int x^2 ` offers `dx` `from`, `int … from 0 ` offers `to`,
     `sum 1 ` offers `to` `from`, `solve x^2=4 ` offers `for`, `limit of …` offers `as`.
   * Functions insert `name()` with the caret inside. Keywords get a leading space when needed.
+* **📚 Library:** opens the catalog (below). Tap it again, tap outside, or press Back to close it.
 * **↑ / ↓:** walk history like fish. The text typed when you first press ↑ becomes a filter
   (substring, case-insensitive), so `int` + ↑↑ steps through your previous integrals. ↓ past the newest
   match restores what you had typed.
 * **🔍:** fuzzy history search (below). Hardware **Ctrl+R** opens it too.
+
+## The library (TI-Nspire-style catalog)
+
+A floating card that opens over the bottom of the history, right above the input, so it reads as a
+pop-up, not a new screen. Nothing in it takes focus, so the keyboard stays open. Tapping an item
+inserts it **at the caret** (replacing a selection) and closes the card. Contents
+(`input/Library.kt`):
+
+| Tab | Contents |
+|---|---|
+| Calculus | commands with an example (`solve`, `int`, `sum`, `d/dx`, `lim`, `factor`, `taylor`, `det` …), keywords (`from`, `to`, `for`, `wrt` …), Wolfram heads |
+| Functions | `sqrt()`, `root()`, `abs()`, trig / hyperbolic, `ln()`, `log()`, `floor()`, `gamma()` … (caret lands inside the parentheses) |
+| Symbols | operators `+ − × ÷ ^ √ ( ) [ ] | | ! % ° ² ³ ∫ ∑ ∏`, relations `= ≠ < > ≤ ≥ →`, constants `π e i ∞ φ τ γ ans` |
+| Letters | Greek `α … ω`, Greek capitals `Γ … Ω`, Latin `a … z`, `A … Z` |
+| LaTeX | templates such as `\frac{}{}`, `\sqrt[]{}`, `\int_{}^{} \,dx`, `\sum_{n=}^{}`, `\lim_{x \to }`, `pmatrix`, with the caret in the first slot |
+
+Commands and keywords get a space in front when glued to a previous token. Greek letters are
+variables for the engine (see SYNTAX.md); `π` is the constant.
 
 ## Ghost suggestions (fish-style autosuggestions)
 
@@ -71,4 +90,4 @@ matcher (`input/Fuzzy.kt`):
 `intx2` finds `int x^2 from 0 to 1`. `sum 100` finds `sum 1 to 100` but not `sum 1 to 99`.
 Tap a result, or press the keyboard's search key for the top result, to put it in the input.
 
-Unit tests: `app/src/test/java/com/mattia/calculator/input/InputLogicTest.kt` (16 tests).
+Unit tests: `app/src/test/java/com/mattia/calculator/input/InputLogicTest.kt` (26 tests).

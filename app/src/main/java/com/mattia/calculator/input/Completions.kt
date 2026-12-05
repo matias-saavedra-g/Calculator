@@ -1,7 +1,7 @@
 package com.mattia.calculator.input
 
 /**
- * Autocomplete for the accessory bar + fish-style ghost suggestions.
+ * Autocomplete behind the Tab key + fish-style ghost suggestions (and the item lists the library reuses).
  * Pure Kotlin (no Android types) so it is unit-tested on the JVM.
  */
 data class Completion(
@@ -14,7 +14,7 @@ data class Completion(
     val kind: Kind = Kind.Function,
     val hint: String = "",
 ) {
-    enum class Kind { Command, Function, Constant, Keyword, Wolfram }
+    enum class Kind { Command, Function, Constant, Keyword, Wolfram, Latex }
 }
 
 /** Gray text shown after the caret; Tab accepts it. */
@@ -65,12 +65,12 @@ object Completions {
     )
 
     val FUNCTIONS = listOf(
-        fn("sqrt"), fn("cbrt"), fn("root"), fn("abs"), fn("sin"), fn("cos"), fn("tan"), fn("cot"),
-        fn("sec"), fn("csc"), fn("asin"), fn("acos"), fn("atan"), fn("sinh"), fn("cosh"), fn("tanh"),
-        fn("ln"), fn("log"), fn("log2"), fn("log10"), fn("exp"), fn("floor"), fn("ceil"),
-        fn("gcd"), fn("lcm"), fn("binomial"), fn("factorial"), fn("gamma"), fn("erf"), fn("zeta"),
-        fn("max"), fn("min"), fn("mod"), fn("re"), fn("im"), fn("arg"), fn("conjugate"), fn("isprime"),
-        fn("prime"), fn("fibonacci"), fn("totient"),
+        fn("sqrt", "√x"), fn("cbrt", "∛x"), fn("root", "root(x, n)"), fn("abs", "|x|"), fn("sin"), fn("cos"), fn("tan"), fn("cot"),
+        fn("sec"), fn("csc"), fn("asin", "sin⁻¹"), fn("acos", "cos⁻¹"), fn("atan", "tan⁻¹"), fn("sinh"), fn("cosh"), fn("tanh"),
+        fn("ln", "natural log"), fn("log", "log(x, b)"), fn("log2"), fn("log10"), fn("exp", "eˣ"), fn("floor", "⌊x⌋"), fn("ceil", "⌈x⌉"),
+        fn("gcd"), fn("lcm"), fn("binomial", "n choose k"), fn("factorial", "n!"), fn("gamma", "Γ(x)"), fn("erf"), fn("zeta", "ζ(s)"),
+        fn("max"), fn("min"), fn("mod", "a mod n"), fn("re", "real part"), fn("im", "imaginary part"), fn("arg"), fn("conjugate"), fn("isprime"),
+        fn("prime", "n-th prime"), fn("fibonacci"), fn("totient", "φ(n)"),
     )
 
     val CONSTANTS = listOf(
@@ -87,6 +87,63 @@ object Completions {
     ).map { wl(it) }
 
     val ALL = COMMANDS + FUNCTIONS + CONSTANTS + KEYWORDS + WOLFRAM
+
+    private fun tex(label: String, insert: String, caretBack: Int = 0, hint: String = "") =
+        Completion(label, insert, caretBack, Completion.Kind.Latex, hint)
+
+    /** LaTeX snippets for the library's LaTeX tab (the engine translates LaTeX, see SYNTAX.md). */
+    val LATEX = listOf(
+        tex("\\frac{a}{b}", "\\frac{}{}", 3, "fraction"),
+        tex("\\sqrt{x}", "\\sqrt{}", 1, "square root"),
+        tex("\\sqrt[n]{x}", "\\sqrt[]{}", 3, "n-th root"),
+        tex("x^{n}", "^{}", 1, "power"),
+        tex("x_{i}", "_{}", 1, "subscript"),
+        tex("\\int f\\,dx", "\\int \\,dx", 4, "integral"),
+        tex("\\int_a^b", "\\int_{}^{} \\,dx", 9, "definite integral"),
+        tex("\\sum_{n=a}^{b}", "\\sum_{n=}^{}", 4, "sum"),
+        tex("\\prod_{k=a}^{b}", "\\prod_{k=}^{}", 4, "product"),
+        tex("\\lim_{x\\to a}", "\\lim_{x \\to }", 1, "limit"),
+        tex("\\frac{d}{dx}", "\\frac{d}{dx} ", 0, "derivative"),
+        tex("\\left( \\right)", "\\left(\\right)", 7, "big brackets"),
+        tex("\\left| \\right|", "\\left|\\right|", 7, "absolute value"),
+        tex("\\binom{n}{k}", "\\binom{}{}", 3, "binomial"),
+        tex("\\log_{b}", "\\log_{}", 1, "log base b"),
+        tex("\\cdot", "\\cdot ", 0, "×"),
+        tex("\\times", "\\times ", 0, "×"),
+        tex("\\div", "\\div ", 0, "÷"),
+        tex("\\infty", "\\infty", 0, "∞"),
+        tex("\\pi", "\\pi ", 0, "π"),
+        tex("\\leq", "\\leq ", 0, "≤"),
+        tex("\\geq", "\\geq ", 0, "≥"),
+        tex("\\neq", "\\neq ", 0, "≠"),
+        tex("\\to", "\\to ", 0, "→"),
+        tex("\\sin", "\\sin ", 0, "sine"),
+        tex("\\cos", "\\cos ", 0, "cosine"),
+        tex("\\tan", "\\tan ", 0, "tangent"),
+        tex("\\ln", "\\ln ", 0, "natural log"),
+        tex("pmatrix", "\\begin{pmatrix}  \\end{pmatrix}", 14, "matrix:  &  between cells,  \\\\  between rows"),
+        tex("vmatrix", "\\begin{vmatrix}  \\end{vmatrix}", 14, "determinant"),
+    )
+
+    private val GREEK_NAMES = ("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi rho sigma tau " +
+        "upsilon phi chi psi omega varepsilon vartheta varphi Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega").split(' ')
+
+    /**
+     * Completions for a word typed right after a backslash: `\fr` + Tab -> `\frac{}{}`.
+     * The backslash stays; only the command name is completed.
+     */
+    val LATEX_WORDS: List<Completion> = (
+        LATEX.filter { it.insert.startsWith("\\") && !it.insert.startsWith("\\begin") }.map {
+            val body = it.insert.drop(1)
+            Completion(body.takeWhile(Char::isLetter), body, it.caretBack, Completion.Kind.Latex, it.hint)
+        } + listOf(
+            tex("dfrac", "dfrac{}{}", 3), tex("begin", "begin{pmatrix}  \\end{pmatrix}", 14, "matrix"),
+            tex("partial", "partial "), tex("mathrm", "mathrm{}", 1), tex("text", "text{}", 1),
+            tex("arcsin", "arcsin "), tex("arccos", "arccos "), tex("arctan", "arctan "), tex("exp", "exp "),
+            tex("log", "log "), tex("lfloor", "lfloor  \\rfloor", 8), tex("lceil", "lceil  \\rceil", 7),
+            tex("quad", "quad "), tex("le", "le "), tex("ge", "ge "),
+        ) + GREEK_NAMES.map { tex(it, it) }
+        ).distinctBy { it.label }
 
     /** Chips shown when the input is empty. */
     val STARTERS = listOf("solve", "int", "sum", "d/dx", "lim", "factor").map { w -> COMMANDS.first { it.label == w } } +
@@ -135,6 +192,13 @@ object Completions {
     fun suggest(text: String, caret: Int, limit: Int = 12): List<Completion> {
         if (text.isBlank()) return STARTERS
         val (start, word) = wordAt(text, caret)
+        if (start > 0 && text[start - 1] == '\\') {
+            // LaTeX command name: only LaTeX completions make sense here
+            if (word.isEmpty()) return emptyList()
+            return LATEX_WORDS.filter { it.label.startsWith(word, ignoreCase = true) && !(it.label == word && it.insert.trim() == word) }
+                .sortedWith(compareBy({ !it.label.startsWith(word) }, { it.label.length }))
+                .take(limit)
+        }
         if (word.isEmpty()) {
             val prev = text.getOrNull(caret - 1)
             return if (prev == ' ') contextual(text.substring(0, caret)) else emptyList()

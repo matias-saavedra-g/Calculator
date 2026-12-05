@@ -18,6 +18,7 @@ import com.mattia.calculator.history.HistoryStore
 import com.mattia.calculator.input.Completion
 import com.mattia.calculator.input.Completions
 import com.mattia.calculator.input.Ghost
+import com.mattia.calculator.input.Library
 import com.mattia.calculator.model.EngineResult
 import com.mattia.calculator.model.HistoryEntry
 import com.mattia.calculator.model.ResultRow
@@ -127,6 +128,12 @@ class CalculatorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun applyCompletion(c: Completion) {
         val e = Completions.apply(input.text.toString(), input.selection.end, c)
+        replaceInput(e.text, e.caret)
+    }
+
+    /** Library pick: insert at the caret (replacing any selection). */
+    fun insert(c: Completion) {
+        val e = Library.insert(input.text.toString(), input.selection.start, input.selection.end, c)
         replaceInput(e.text, e.caret)
     }
 

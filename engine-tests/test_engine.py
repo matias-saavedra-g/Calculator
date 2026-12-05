@@ -72,10 +72,32 @@ CASES = [
     ("sqrtx", "sqrt(x)"), ("x + sin(x)", "x + sin(x)"),
     # ---- unicode input
     ("∫ x^2", "x^3/3 + C"), ("√16", "4"), ("2×3÷4", "3/2"),
+    # ---- Greek letters as variables
+    ("solve 2θ - π = 0", "θ = π/2"), ("solve α^2 = 9 for α", "α = -3"), ("d/dθ sin(θ)^2", "sin(2θ)"),
+    ("int cos θ dθ", "sin(θ) + C"), ("sinθ", "sin(θ)"), ("α + α", "2α"), ("lim θ->0 sin(θ)/θ", "1"),
+    ("β + 1", "β + 1"), ("Γ = 2Ω", "Γ = 2Ω"), ("λ^2 - 4 = 0", "λ = -2"),
+    # ---- LaTeX
+    (r"\frac{1}{2} + \frac{1}{3}", "5/6"), (r"\sqrt{16}", "4"), (r"\sqrt[3]{27}", "3"), (r"2^{10}", "1024"),
+    (r"x^{2} - 4 = 0", "x = -2"), (r"e^{i\pi}", "-1"), (r"\left( \frac{1}{2} \right)^{2}", "1/4"),
+    (r"\int x^2\,dx", "x^3/3 + C"), (r"\int_0^1 x^2 \, dx", "1/3"), (r"\int_{0}^{\pi} \sin x \, dx", "2"),
+    (r"\int_{-\infty}^{\infty} e^{-x^2} \mathrm{d}x", "sqrt(π)"), (r"\int_0^{\pi/2} \cos\theta \, d\theta", "1"),
+    (r"1 + \int_0^2 x\,dx", "3"), (r"\int_0^1 x\,dx + 1", "3/2"),
+    (r"\sum_{n=1}^{\infty} \frac{1}{n^2}", "π^2/6"), (r"\sum_{k=1}^{10} k^2", "385"), (r"\prod_{k=1}^{5} k", "120"),
+    (r"2\sum_{k=1}^{3} k", "12"),
+    (r"\lim_{x \to 0} \frac{\sin x}{x}", "1"), (r"\lim_{x\to\infty} \left(1 + \frac{1}{x}\right)^x", "e"),
+    (r"\lim_{x \to 0^+} \frac{1}{x}", "∞"),
+    (r"\frac{d}{dx} x^3", "3x^2"), (r"\frac{d^2}{dx^2} x^4", "12x^2"), (r"\frac{\partial}{\partial y} x y^2", "2x*y"),
+    (r"\sin^2 x + \cos^2 x", "1"), (r"\ln e^{3}", "3"), (r"\log_{2} 8", "3"), (r"\log_3(81)", "4"),
+    (r"\binom{5}{2}", "10"), (r"3 \cdot 4 \times 2", "24"), (r"6 \div 4", "3/2"), (r"\left| -5 \right|", "5"),
+    (r"x^2 \leq 4", "-2 ≤ x ≤ 2"), (r"\alpha^2 = 4", "α = -2"), (r"\begin{vmatrix} 1 & 2 \\ 3 & 4 \end{vmatrix}", "-2"),
+    (r"\det \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}", "-2"), (r"\text{factor } x^2 - 1", "(x - 1)*(x + 1)"),
+    (r"$\frac{3}{4}$", "3/4"), (r"\[ \sqrt{2}^{2} \]", "2"), (r"\lfloor 3.7 \rfloor", "3"), (r"90^\circ", "π/2"),
+    (r"\sin{\frac{\pi}{6}}", "1/2"), (r"x_{1} + x_{1}", "2x_1"),
 ]
 
 # Things that must FAIL gracefully (ok == False, no exception)
-BAD = ["garbage (((", "int", "sum", "Integrate[x^2", "ans + 1"]
+BAD = ["garbage (((", "int", "sum", "Integrate[x^2", "ans + 1",
+       r"\frac{1}{", r"\foo x", r"\sum x", r"\lim x", r"\int_0 x dx", "1 & 2"]
 
 
 def first(q, ans=""):

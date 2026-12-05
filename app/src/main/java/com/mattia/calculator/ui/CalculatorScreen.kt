@@ -1,11 +1,19 @@
 package com.mattia.calculator.ui
 
 import android.content.ClipData
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -29,11 +37,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import com.mattia.calculator.CalculatorViewModel
 import com.mattia.calculator.R
 import kotlinx.coroutines.launch
@@ -52,6 +62,7 @@ fun CalculatorScreen(vm: CalculatorViewModel) {
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
+    var showLibrary by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -73,8 +84,9 @@ fun CalculatorScreen(vm: CalculatorViewModel) {
         vm.messages.collect { snackbar.showSnackbar(it) }
     }
     LaunchedEffect(showSearch, showHelp) {
-        if (!showSearch && !showHelp) runCatching { focus.requestFocus() }
+        if (!showSearch && !showHelp) runCatching { focus.requestFocus() } else showLibrary = false
     }
+    BackHandler(enabled = showLibrary) { showLibrary = false }
 
     Scaffold(
         topBar = {
@@ -116,15 +128,33 @@ fun CalculatorScreen(vm: CalculatorViewModel) {
                 .consumeWindowInsets(padding)
                 .imePadding(),
         ) {
-            HistoryList(
-                history = vm.history,
-                pending = vm.pending,
-                onUse = vm::useEntry,
-                onCopy = copy,
-                onDelete = vm::deleteEntry,
-                onExample = vm::setText,
-                modifier = Modifier.weight(1f),
-            )
+            Box(Modifier.weight(1f)) {
+                HistoryList(
+                    history = vm.history,
+                    pending = vm.pending,
+                    onUse = vm::useEntry,
+                    onCopy = copy,
+                    onDelete = vm::deleteEntry,
+                    onExample = vm::setText,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                // The library floats over the history, right above the input: tapping outside closes it.
+                if (showLibrary) {
+                    Box(Modifier.matchParentSize().clickable(interactionSource = null, indication = null) { showLibrary = false })
+                }
+                // fully qualified: inside the Column the ColumnScope overload would be picked
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showLibrary,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = fadeIn() + slideInVertically { it / 4 },
+                    exit = fadeOut() + slideOutVertically { it / 4 },
+                ) {
+                    LibraryPanel(
+                        onPick = { vm.insert(it); showLibrary = false },
+                        modifier = Modifier.fillMaxWidth().padding(8.dp),
+                    )
+                }
+            }
             InputPanel(
                 state = vm.input,
                 ghost = { vm.ghost?.display.orEmpty() },
@@ -139,10 +169,10 @@ fun CalculatorScreen(vm: CalculatorViewModel) {
                 onCopy = copy,
             )
             AccessoryBar(
-                suggestions = vm.suggestions,
                 canAccept = vm.ghost != null || (vm.input.text.isNotEmpty() && vm.suggestions.isNotEmpty()),
+                libraryOpen = showLibrary,
                 onTab = { vm.acceptGhost() },
-                onPick = vm::applyCompletion,
+                onLibrary = { showLibrary = it },
                 onPrev = vm::historyPrev,
                 onNext = vm::historyNext,
                 onSearch = { showSearch = true },

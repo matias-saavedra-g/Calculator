@@ -30,8 +30,12 @@ ans * 2                         uses the last result
   in a range (or a series), plus `d/dx`, `lim`, `factor`, `expand`, `simplify`, `taylor`, matrices…
   Full reference: [docs/SYNTAX.md](docs/SYNTAX.md).
 * **Live preview** of the result while you type; Enter (keyboard "Go" key or the ↵ button) stores it.
-* **Accessory bar on top of the keyboard:** `⇥` Tab accepts the gray suggestion, completion chips,
-  `↑`/`↓` history navigation, and a fuzzy **history search** button (Ctrl+R style).
+* **Accessory bar on top of the keyboard:** `⇤⇥` Tab accepts the gray suggestion, a **library**
+  button, `↑`/`↓` history navigation, and a fuzzy **history search** button (Ctrl+R style).
+* **Library** (like the TI-Nspire catalog): a pop-up card with commands, functions, symbols, Greek
+  and Latin letters and LaTeX templates; tap one to insert it at the caret.
+* **LaTeX input:** `\int_0^1 x^2\,dx`, `\sum_{n=1}^{\infty} \frac{1}{n^2}`, `\frac{d}{dx} \sin x`,
+  `\lim_{x \to 0} …` are understood as typed. Greek letters are variables (`solve 2θ = π`).
 * **Shell-like memory:** fish-style autosuggestions from history, de-duplicated history, `ans`.
 * **History** saved as JSON in app storage, exportable/importable as a `.json` file.
 * Material 3 with dynamic color (Material You), light/dark, edge-to-edge. No permissions.
