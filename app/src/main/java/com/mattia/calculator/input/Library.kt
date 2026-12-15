@@ -43,6 +43,15 @@ object Library {
     /** Common units (the engine knows many more, with every SI prefix: see SYNTAX.md). */
     val UNITS: List<LibrarySection> = listOf(
         LibrarySection("Convert", listOf(Completion("to", "to ", 0, Completion.Kind.Keyword, "1 mm to in"), Completion("per", "per ", 0, Completion.Kind.Keyword, "km per h")), span = 2),
+        LibrarySection(
+            "Currency (downloaded daily)",
+            listOf(
+                unit("CLP", "Chilean peso"), unit("UF", "Unidad de Fomento"), unit("USD", "dólar observado"),
+                unit("UTM", "Unidad Tributaria"), unit("EUR", "euro"),
+                Completion("rates", "rates", 0, Completion.Kind.Keyword, "today's values"),
+            ),
+            span = 2,
+        ),
         LibrarySection("Length", listOf(unit("mm", "millimetre"), unit("cm", "centimetre"), unit("m", "metre"), unit("km", "kilometre"), unit("in", "inch"), unit("ft", "foot"), unit("yd", "yard"), unit("mi", "mile"), unit("nmi", "nautical mile"), unit("µm", "micrometre")), span = 2),
         LibrarySection("Mass", listOf(unit("mg", "milligram"), unit("g", "gram"), unit("kg", "kilogram"), unit("t", "tonne"), unit("oz", "ounce"), unit("lb", "pound")), span = 2),
         LibrarySection("Temperature", listOf(unit("°C", "Celsius"), unit("°F", "Fahrenheit"), unit("K", "kelvin"), unit("°R", "Rankine")), span = 2),

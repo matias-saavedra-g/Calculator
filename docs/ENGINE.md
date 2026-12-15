@@ -164,6 +164,15 @@ factor can't express.
 The registry takes ~0.6 s to build on a desktop, so `warmup()` starts it on a background thread:
 the app is "ready" as soon as SymPy is, and the first conversion waits for the thread if needed.
 
+### Currencies
+
+`h_currency` runs just before the unit converter. The app sends `rates` (CLP per UF / USD / EUR / UTM
+plus each value's date and source) with every request; every currency word in the input becomes its
+rate in CLP and the rest is ordinary calculator input, so `3 uf + 200 usd` and `2*(3 uf - 1 utm)` work.
+The target after `to`/`in`/`en`/`a`/`▸` must be a list of currencies; without one, foreign amounts are
+shown in pesos and pesos in UF, USD and UTM. With no rates downloaded yet the answer says so instead of
+returning `u*f`.
+
 ## 8. Limits and known gaps
 
 * SymPy is strong but not Mathematica. Some integrals that Wolfram Alpha solves in closed form come

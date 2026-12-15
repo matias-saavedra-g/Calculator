@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- No permissions: history lives in app-private storage; export/import go
-         through the Storage Access Framework (system file picker). -->
+    <!-- History lives in app-private storage; export/import go through the Storage
+         Access Framework (system file picker). INTERNET is only used to download the
+         day's UF / USD / EUR / UTM values (rates/RatesStore.kt); nothing you type is sent. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:allowBackup="true"

@@ -25,6 +25,8 @@ import com.mattia.calculator.model.HistoryEntry
 import com.mattia.calculator.model.ResultRow
 import com.mattia.calculator.model.StoreChange
 import com.mattia.calculator.model.UserVar
+import com.mattia.calculator.rates.RatesFile
+import com.mattia.calculator.rates.RatesStore
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +44,7 @@ class CalculatorViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = HistoryStore(app)
     private val varStore = VariableStore(app)
+    private val ratesStore = RatesStore(app)
     private val engine = EngineClient(app, viewModelScope)
     val engineStatus: StateFlow<EngineStatus> = engine.status
 
@@ -63,6 +66,12 @@ class CalculatorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** What the engine receives as `defs` with every request. */
     private val defsJson by derivedStateOf { VariableStore.toEngineJson(variables) }
+
+    /** Last downloaded UF / USD / EUR / UTM values (null until the first download). */
+    var rates by mutableStateOf<RatesFile?>(null)
+        private set
+    private val ratesJson by derivedStateOf { RatesStore.toEngineJson(rates) }
+    private var ratesAttemptAt = 0L
 
     /** Distinct inputs, newest first: source of fish-style suggestions and ↑/↓. */
     private val historyInputs by derivedStateOf { history.asReversed().map { it.input }.distinct() }
@@ -89,6 +98,10 @@ class CalculatorViewModel(app: Application) : AndroidViewModel(app) {
         engine.start()
         viewModelScope.launch { history = store.load() }
         viewModelScope.launch { variables = varStore.load() }
+        viewModelScope.launch {
+            rates = ratesStore.load()
+            refreshRatesIfStale()
+        }
         startPreview()
     }
 
@@ -101,16 +114,16 @@ class CalculatorViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // The preview also follows the definitions (deleting `a` in the library updates `2a`).
-        snapshotFlow { input.text.toString() to defsJson }
+        snapshotFlow { Triple(input.text.toString(), defsJson, ratesJson) }
             .distinctUntilChanged()
             .debounce(PREVIEW_DEBOUNCE_MS)
-            .collectLatest { (q, defs) ->
+            .collectLatest { (q, defs, rates) ->
                 if (q.isBlank()) {
                     preview = Preview()
                     return@collectLatest
                 }
                 preview = preview.copy(busy = true)
-                preview = when (val r = engine.evaluate(q, lastAnswer(), defs, quick = true, timeoutMs = PREVIEW_TIMEOUT_MS)) {
+                preview = when (val r = engine.evaluate(q, lastAnswer(), defs, rates, quick = true, timeoutMs = PREVIEW_TIMEOUT_MS)) {
                     is EngineResult.Done -> Preview(r.reply.rows, r.reply.ok)
                     EngineResult.Timeout -> Preview(listOf(ResultRow("…", "Taking long; press Enter to compute it fully")), ok = false)
                     is EngineResult.Failed -> Preview(emptyList(), ok = false)
@@ -189,7 +202,7 @@ class CalculatorViewModel(app: Application) : AndroidViewModel(app) {
         replaceInput("")
         viewModelScope.launch {
             val started = System.currentTimeMillis()
-            val r = engine.evaluate(q, lastAnswer(), defsJson, quick = false, timeoutMs = SUBMIT_TIMEOUT_MS)
+            val r = engine.evaluate(q, lastAnswer(), defsJson, ratesJson, quick = false, timeoutMs = SUBMIT_TIMEOUT_MS)
             if (r is EngineResult.Done && r.reply.ok) r.reply.store?.let { applyStore(it) }
             val entry = when (r) {
                 is EngineResult.Done -> HistoryEntry(newId(), q, r.reply.rows.ifEmpty { listOf(ResultRow("—", "No result")) }, r.reply.ok, started, r.reply.ms)
@@ -200,6 +213,20 @@ class CalculatorViewModel(app: Application) : AndroidViewModel(app) {
             // fish-like de-duplication: re-running a line moves it to the end
             persist((history.filter { it.input != q } + entry).takeLast(HistoryStore.MAX_ENTRIES))
         }
+    }
+
+    // ------------------------------------------------------------------ exchange rates
+    /**
+     * Called when the app opens and whenever it comes back to the foreground: downloads the
+     * rates if they are older than [RatesStore.REFRESH_AFTER_HOURS], at most once per
+     * [RATES_RETRY_MS] (offline, every attempt would fail again). Failure is silent: the
+     * engine keeps using the last download and says how old it is.
+     */
+    fun refreshRatesIfStale() {
+        val now = System.currentTimeMillis()
+        if ((rates?.ageHours() ?: Long.MAX_VALUE) < RatesStore.REFRESH_AFTER_HOURS || now - ratesAttemptAt < RATES_RETRY_MS) return
+        ratesAttemptAt = now
+        viewModelScope.launch { ratesStore.download()?.let { rates = it } }
     }
 
     /** `ans` = copy value of the newest successful result. */
@@ -260,5 +287,6 @@ class CalculatorViewModel(app: Application) : AndroidViewModel(app) {
         const val PREVIEW_DEBOUNCE_MS = 250L
         const val PREVIEW_TIMEOUT_MS = 8_000L
         const val SUBMIT_TIMEOUT_MS = 45_000L
+        const val RATES_RETRY_MS = 10 * 60_000L
     }
 }

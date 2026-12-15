@@ -39,6 +39,9 @@ round(2279/1.5, 3)              1519.333
 * **Variables and functions** with `:=` (TI-Nspire style), kept until you delete them; `|` / `where`
   for one-line values. The library's **Vars** tab lists them, like a MATLAB workspace.
 * **Unit conversion** without a mode: `1 mm to in`, `60 mph to km/h`, `100 C to F` (offline, Pint).
+* **Chilean currencies:** `3 uf to clp`, `50000 pesos en dólares`, `2 utm`, `rates`. The day's UF,
+  dólar observado, euro and UTM are downloaded from findic.cl (fallbacks boostr.cl, mindicador.cl)
+  and cached, so they work offline too. This is the app's only use of the network.
 * **`round(x, n)`** to n decimal places.
 * **Accessory bar on top of the keyboard:** `⇤⇥` Tab accepts the gray suggestion, a **library**
   button, `↑`/`↓` history navigation, and a fuzzy **history search** button (Ctrl+R style).
@@ -69,7 +72,7 @@ Download the signed APK (arm64 phones, Android 8.0+, targets Android 17) from th
 or with the phone connected over USB (Nushell):
 
 ```nu
-^adb install -r Calculator-1.1.0.apk
+^adb install -r Calculator-1.3.0.apk
 ```
 
 ## Build

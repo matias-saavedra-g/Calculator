@@ -4,7 +4,7 @@ Ported from the Flow Launcher "Solve" plugin (engine.py) and extended for the
 Android Calculator app. See docs/ENGINE.md for the full description.
 
 Public API (called from Kotlin through Chaquopy, see EngineService.kt):
-    evaluate_json(text, ans="", quick=False, defs="[]") -> JSON string
+    evaluate_json(text, ans="", quick=False, defs="[]", rates="{}") -> JSON string
         {"ok": bool, "rows": [{"t": title, "s": subtitle, "c": copy}], "ms": int,
          "store": {"set": {...}} | {"del": [names]} | {"clear": true}   (only after := / delvar)}
     warmup() -> "ready"
@@ -13,6 +13,7 @@ Public API (called from Kotlin through Chaquopy, see EngineService.kt):
 "extras" (roots / derivative / integral of a bare expression).
 `defs` is the JSON list of the user's stored definitions (`a := 2`, `f(x) := x^2`),
 kept by the app; the engine itself is stateless between requests.
+`rates` is the app's last download of CLP / UF / USD / EUR / UTM values (see load_rates).
 `strict` (kept from the plugin) only answers input that clearly looks like math.
 """
 import json
@@ -1371,6 +1372,195 @@ def fmt_amount(t):
         return t
 
 
+# --------------------------------------------------------------- currencies
+# `3 uf to clp`, `50000 pesos en dólares`, `3 uf + 200 usd to clp`, `$1000000 to uf`, `2 utm`.
+# Rates are not in Pint: they change daily, so the app fetches them (RatesStore.kt) and sends
+#   {"source": "findic.cl", "fetched": "<ISO time>",
+#    "rates": {"UF": {"v": 41550.02, "d": "2026-12-15"}, "USD": {...}, "EUR": {...}, "UTM": {...}}}
+# with every request: CLP per unit, plus the date each value is valid for. CLP itself is 1.
+RATES = {}          # code -> (sp.Rational CLP per unit, value date)
+RATES_INFO = {}     # source / fetched
+_RATES_SRC = None
+_CUR_ALIASES = (     # longest first; matched case-insensitively at word boundaries
+    ("CLP", r"pesos?\s+chilenos?|pesos?|clp"),
+    ("UF", r"unidad(?:es)?\s+de\s+fomento|ufs?"),
+    ("USD", r"us\$|d[oó]lar(?:es)?|dollars?|usd"),
+    ("EUR", r"euros?|eur|€"),
+    ("UTM", r"utms?"),
+)
+_CUR_RE = re.compile(r"(?<![\w$])(?:%s)(?![\w$])" % "|".join("(?P<%s>%s)" % a for a in _CUR_ALIASES), re.I)
+_CUR_SEP = re.compile(r"\s+(?:to|into|in|as|en|a)\s+|\s*[▸▶►→]\s*|\s*->\s*", re.I)
+_CUR_DECIMALS = {"CLP": 0, "UF": 2, "USD": 2, "EUR": 2, "UTM": 2}
+_STALE_HOURS = 24
+
+
+def load_rates(js):
+    global _RATES_SRC
+    js = js or "{}"
+    if js == _RATES_SRC:
+        return
+    RATES.clear()
+    RATES_INFO.clear()
+    try:
+        d = json.loads(js)
+        for code, r in (d.get("rates") or {}).items():
+            code = str(code).upper()
+            if code in _CUR_DECIMALS and code != "CLP":
+                v = sp.Rational(str(r["v"]))
+                if v > 0:
+                    RATES[code] = (v, str(r.get("d", "")))
+        RATES_INFO.update({k: str(d[k]) for k in ("source", "fetched") if d.get(k)})
+    except Exception:
+        RATES.clear()
+    if RATES:
+        RATES["CLP"] = (sp.Integer(1), "")
+    _RATES_SRC = js
+
+
+def _cur_code(m):
+    return next(k for k, v in m.groupdict().items() if v)
+
+
+def _cur_prep(text):
+    """`US$ 20` -> `20 usd`, `$5000` -> `5000 clp` (in Chile a bare $ is pesos)."""
+    t = re.sub(r"\bUS\$\s*(\d[\d.]*)", r"\1 usd", text, flags=re.I)
+    t = re.sub(r"(?<![\w$])\$\s*(\d[\d.]*)", r"\1 clp", t)
+    return t
+
+
+def _cur_value(text):
+    """'3 uf + 200 usd' -> (value in CLP, [codes in order]) or None if text has no currency.
+    Each currency word becomes its rate in CLP; the rest is ordinary calculator input."""
+    found = []
+
+    def sub(m):
+        code = _cur_code(m)
+        if m.group(0) in VARS:                   # a stored variable named `uf` wins
+            return m.group(0)
+        if code not in RATES:
+            raise Nope("no rate for %s yet: open the app once with internet to download the rates" % m.group(0))
+        found.append(code)
+        return " (%s) " % RATES[code][0]
+
+    t = _CUR_RE.sub(sub, text)
+    if not found:
+        return None
+    val = P(clean(t))
+    if isinstance(val, sp.MatrixBase) or val.free_symbols or not val.is_number or val.is_extended_real is False:
+        raise Nope("the amount in %s must be a number" % text.strip())
+    return val, found
+
+
+def _money(v, code, digits=None):
+    """Grouped with thin spaces (never a comma or a dot: both are decimal marks somewhere)."""
+    n = _CUR_DECIMALS[code] if digits is None else digits
+    if code == "CLP" and digits is None and sp.Rational(round(float(v) * 100), 100) != int(round(float(v))):
+        n = 2                                    # 1 UF = 41 550.02 CLP, but 2 UTM = 145 604 CLP
+    s = "%.*f" % (n, float(v))
+    neg = s.startswith("-")
+    whole, _, frac = s.lstrip("-").partition(".")
+    whole = re.sub(r"(?<=\d)(?=(\d{3})+$)", " ", whole)
+    return "%s%s%s %s" % ("-" if neg else "", whole, "." + frac if frac else "", code)
+
+
+def _rate_note(codes):
+    dates = sorted({RATES[c][1] for c in codes if c != "CLP" and RATES[c][1]})
+    src = RATES_INFO.get("source", "")
+    return ", ".join(dates) + (" · " + src if src else "")
+
+
+_RATES_CMD = re.compile(r"\s*(?:(?:exchange\s+)?rates|currenc(?:y|ies)|tasas|indicadores|tipo\s+de\s+cambio)\s*\??\s*", re.I)
+
+
+def h_currency(src):
+    text = _cur_prep(src.strip().rstrip("?").strip())
+    if _RATES_CMD.fullmatch(text):
+        if not RATES:
+            raise Nope("no exchange rates yet: open the app once with internet to download them")
+        return [row(_money(RATES[c][0], "CLP"), "1 %s  ·  %s" % (c, _rate_note([c])), dec(RATES[c][0], 15))
+                for c in ("UF", "USD", "EUR", "UTM") if c in RATES] + _cur_footer(always=True)
+    if not _CUR_RE.search(text):
+        return None
+    target = None
+    for m in _CUR_SEP.finditer(text):
+        rhs = text[m.end():].strip()
+        codes = [x for x in re.split(r"\s*(?:,|\band\b|\by\b)\s*", rhs) if x]
+        ms = [_CUR_RE.fullmatch(c) for c in codes]
+        if codes and all(ms):
+            target, text = list(dict.fromkeys(_cur_code(x) for x in ms)), text[:m.start()].strip()
+            break
+    if not RATES:
+        raise Nope("no exchange rates yet: open the app once with internet to download them")
+    if not _CUR_RE.search(text):
+        return None if target is None else _cur_plain(text, target)
+    try:
+        got = _cur_value(text)
+    except Nope:
+        raise
+    except Exception:
+        if target is None:
+            return None                         # not a conversion after all: let the rest try it
+        raise Nope("can't read the amount in %s" % text)
+    if got is None:
+        return None
+    clp, found = got
+    if target is None:                          # `3 uf` alone: show it in pesos (pesos: in UF and USD)
+        if set(found) == {"CLP"}:
+            target = [c for c in ("UF", "USD", "UTM") if c in RATES]
+        else:
+            target = ["CLP"] + [c for c in ("USD", "UF") if c in RATES and c not in found][:1]
+    return _cur_rows(clp, text, found, target)
+
+
+def _cur_footer(always=False):
+    """A warning row when the rates are old (the phone has been offline), or always for `rates`."""
+    fetched = RATES_INFO.get("fetched")
+    if not fetched or QUICK:
+        return []
+    import datetime
+    try:
+        t = datetime.datetime.fromisoformat(fetched.replace("Z", "+00:00"))
+        hours = (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() / 3600
+    except Exception:
+        hours = 0
+    if not always and hours < _STALE_HOURS:
+        return []
+    local = t.astimezone().strftime("%Y-%m-%d %H:%M") if hours else fetched
+    return [row(("Rates downloaded %s" if hours < _STALE_HOURS else "Offline: rates from %s") % local,
+                "From %s; they refresh when the app opens with internet" % RATES_INFO.get("source", "the rates API"), "")]
+
+
+def _cur_plain(text, target):
+    """`5000 to usd`: a bare number converted to a currency is taken as pesos."""
+    try:
+        v = P(clean(text))
+    except Exception:
+        raise Nope("can't read the amount in %s" % text)
+    if isinstance(v, sp.MatrixBase) or v.free_symbols or not v.is_number or v.is_extended_real is False:
+        raise Nope("the amount %s must be a number" % text)
+    return _cur_rows(v, text, ["CLP"], target)
+
+
+def _cur_rows(clp, shown, found, target):
+    rows = []
+    for k, code in enumerate(target):
+        if code not in RATES:
+            raise Nope("no rate for %s yet" % code)
+        v = clp / RATES[code][0]
+        exact = dec(sp.Float(sp.N(v, 20), 17), 15)
+        sub = "%s  →  %s  ·  %s" % (shown, code, _rate_note(found + [code])) if k == 0 else "%s  ·  %s" % (code, _rate_note([code]))
+        rows.append(row(_money(v, code), sub, exact))
+    single = list(dict.fromkeys(c for c in found if c not in target))
+    if len(target) == 1 and len(single) == 1:   # the rate, stronger unit first: `1 UF = 41 550.02 CLP`
+        a, b = single[0], target[0]
+        if RATES[a][0] < RATES[b][0]:
+            a, b = b, a
+        r = RATES[a][0] / RATES[b][0]
+        rows.append(row("1 %s = %s" % (a, _money(r, b, 2 if r >= 1 else 4)), "Rate on %s" % _rate_note([a, b]),
+                        dec(sp.Float(sp.N(r, 20), 17), 15)))
+    return rows + _cur_footer()
+
+
 I = re.I
 
 def interpret(s, raw, src=None):
@@ -1481,6 +1671,11 @@ def interpret(s, raw, src=None):
         e = P(m.group(1), {k.name: k for k in subs})
         return show(e.subs(subs), "%s  where  %s" % (fmt(e), ", ".join("%s = %s" % (k, fmt(x)) for k, x in subs.items())),
                     had_decimal, extras=False)
+
+    # `3 uf to clp`, `50000 pesos en dólares`: currencies use the app's downloaded rates
+    rows = h_currency(src if src is not None else s)
+    if rows:
+        return rows
 
     # `1 mm to in`, `227 kJ/kg to kcal/kg`: only tried when no command matched
     rows = h_units(src if src is not None else s)
@@ -1648,13 +1843,14 @@ def evaluate(text, strict=False, ans=""):
 QUICK = False
 
 
-def evaluate_json(text, ans="", quick=False, defs="[]"):
+def evaluate_json(text, ans="", quick=False, defs="[]", rates="{}"):
     """Bridge for Kotlin (Chaquopy). Always returns a JSON string, never raises."""
     global QUICK, STORE
     t0 = time.perf_counter()
     QUICK, STORE = bool(quick), None
     try:
         load_defs(str(defs or "[]"))
+        load_rates(str(rates or "{}"))
         ok, rows = evaluate_full(str(text), False, str(ans or ""))
     except BaseException as exc:  # noqa: B902 - nothing may escape into the JVM
         ok, rows = False, [row("Engine error", "%s: %s" % (type(exc).__name__, str(exc)[:120]), str(text))]

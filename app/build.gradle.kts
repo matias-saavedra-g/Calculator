@@ -38,8 +38,8 @@ android {
         applicationId = "com.mattia.calculator"
         minSdk = 26                       // Android 8.0 (Chaquopy needs 24+, java.time needs 26)
         targetSdk = 37                    // Android 17 behaviour changes opted in
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
         ndk { abiFilters += abis }
     }
 

@@ -118,9 +118,8 @@ becomes the matching command (`int … from … to …`) so it gets the same ans
 
 ## 12. Things deliberately left out
 
-Custom keypad (against the brief), cloud sync, accounts, analytics, ads, network permission (none
-requested), plots, step-by-step solutions. These are good candidates for later. (Units were on this
-list until 1.2.0, see 14.)
+Custom keypad (against the brief), cloud sync, accounts, analytics, ads, plots, step-by-step solutions. These are good candidates for later. (Units were on this
+list until 1.2.0, see 14. The network permission was on it until 1.3.0, see 17.)
 
 ## 13. Stored variables: `:=` like the TI-Nspire, kept by the app (2026-12-15)
 
@@ -173,6 +172,32 @@ semantic conflicts. All three features change the same function (`interpret()`),
 variable names vs unit names), so parallel agents would have re-read the same code and produced
 overlapping edits to reconcile.
 
+## 17. Chilean currencies: daily rates from findic.cl, cached, with two fallbacks (2026-12-15)
+
+UF, dólar observado, euro and UTM change daily or monthly, so unlike units they cannot ship inside
+the APK. This is the one place the app uses the network: `RatesStore.kt` downloads the values (a plain
+GET, generic User-Agent, nothing you type) when the app opens or returns to the foreground and the last
+download is more than 3 hours old, and keeps the last good one in `rates.json`. Conversions then work
+offline, and when the rates are more than a day old the result says so. The engine gets the rates with
+every request, like the stored variables (13), and converts them itself (they are not Pint units).
+
+Tested on 2026-12-15 (live probes) and researched on Reddit (via `agy`) and GitHub:
+
+| Source | Verdict |
+|---|---|
+| **findic.cl** ✅ primary | No key, no cost, and no usage limits, says the site; data from the Banco Central de Chile. One call returns UF, dólar, euro, UTM. Values matched the SII's UTM table and boostr. Used by other GitHub projects as the fallback to mindicador. |
+| **api.boostr.cl** `/economy/indicators.json` ✅ fallback 1 | No key for the economy endpoints (other boostr APIs are paid), behind Cloudflare with a 4 h cache and rate limit headers. Used by the devsChile community bot (`devschile/huemul`). |
+| **mindicador.cl** ✅ fallback 2 | The long-standing community API that most GitHub projects use, but on 2026-12-15 it accepted the TLS connection and never answered, and GitHub/Reddit reports describe frequent 5xx and stale values. Kept last. |
+| CMF Chile API (`api.cmfchile.cl`) | Official regulator, but needs a personal API key with a 10 000 requests/month quota. A key inside a public APK would be shared by every install. |
+| Banco Central BDE web services | The primary source, but requires a registered account (user and password) in every request. Same problem. |
+| gael.cloud | No key, but returned a UTM of 69 542 when the SII says 72 802 for December 2026: stale. Rejected. |
+| Fintual API | Its public endpoints are fund share prices, not UF or dollar values, and `real_assets/.../days` now needs a bearer token. |
+| Global66 | No public unauthenticated rates endpoint (`exchange-rate/public` returns 403); its APIs are for business accounts. |
+| Frankfurter, open.er-api, fawazahmed0 currency-api | No key, but only USD/EUR/CLP (no UF or UTM), and a market rate rather than the dólar observado. Not needed while the Chilean sources work. |
+
+A download is accepted only if it has UF and USD in plausible ranges (a broken source must not change
+your results); values outside their range are dropped. A bare `$` means pesos, as it does in Chile.
+
 ## Sources
 
 * Gradle releases: https://docs.gradle.org/9.9.2/release-notes.html, https://services.gradle.org/versions/current
@@ -190,3 +215,5 @@ overlapping edits to reconcile.
 * Anthropic, multi-agent research system: https://www.anthropic.com/engineering/multi-agent-research-system
 * Cognition, "Don't Build Multi-Agents": https://cognition.ai/blog/dont-build-multi-agents
 * Claude Code worktrees: https://code.claude.com/docs/en/worktrees
+* findic.cl API: https://findic.cl/docs · boostr: https://boostr.cl · mindicador: https://mindicador.cl
+* CMF API key quota: https://api.cmfchile.cl/uso-de-api-key.html · SII UTM 2026: https://www.sii.cl/valores_y_fechas/utm/utm2026.htm

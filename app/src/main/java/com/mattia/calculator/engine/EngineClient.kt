@@ -94,7 +94,7 @@ class EngineClient(context: Context, private val scope: CoroutineScope) {
      * Evaluate [text]. If the caller is cancelled before the request is sent, it is
      * dropped. Once sent, it keeps the engine busy until it answers or times out.
      */
-    suspend fun evaluate(text: String, ans: String, defs: String, quick: Boolean, timeoutMs: Long): EngineResult {
+    suspend fun evaluate(text: String, ans: String, defs: String, rates: String, quick: Boolean, timeoutMs: Long): EngineResult {
         var sent = false
         val job = scope.async {
             gate.withLock {
@@ -104,6 +104,7 @@ class EngineClient(context: Context, private val scope: CoroutineScope) {
                     putString(EngineProtocol.KEY_ANS, ans)
                     putBoolean(EngineProtocol.KEY_QUICK, quick)
                     putString(EngineProtocol.KEY_DEFS, defs)
+                    putString(EngineProtocol.KEY_RATES, rates)
                 }
             }
         }

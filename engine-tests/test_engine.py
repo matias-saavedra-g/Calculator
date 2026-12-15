@@ -183,6 +183,51 @@ def run_session():
     return fails, len(SESSION) + 2
 
 
+# Currencies: the app sends its last download of the rates (CLP per unit) with every request.
+RATES = json.dumps({"source": "findic.cl", "fetched": "2026-12-15T21:05:00Z", "rates": {
+    "UF": {"v": 41550.02, "d": "2026-12-15"}, "USD": {"v": 1030.7, "d": "2026-12-15"},
+    "EUR": {"v": 1107.33, "d": "2026-12-15"}, "UTM": {"v": 72802, "d": "2026-12-01"}}})
+NNBSP = "\u202f"
+CURRENCY = [   # (input, expected first-row title, expected copy value)
+    ("3 uf to clp", "124 650.06 CLP", "124650.06"), ("1 uf", "41 550.02 CLP", "41550.02"),
+    ("2 utm", "145 604 CLP", "145604"), ("5 usd in clp", "5 153.50 CLP", "5153.5"),
+    ("50000 pesos en dólares", "48.51 USD", None), ("$1000000 to uf", "24.07 UF", None),
+    ("US$ 20 to clp", "20 614 CLP", "20614"), ("3 uf + 200 usd to clp", "330 790.06 CLP", "330790.06"),
+    ("10 uf to usd, eur", "403.12 USD", None), ("1000 to usd", "0.97 USD", None),
+    ("20 euros a pesos", "22 146.60 CLP", "22146.6"), ("2*(3 uf - 1 utm) ▸ usd", "100.61 USD", None),
+    ("100000 clp", "2.41 UF", None), ("1 Unidad de Fomento", "41 550.02 CLP", None),
+    ("rates", "41 550.02 CLP", "41550.02"), ("1 mm to in", "0.03937007874 in", None), ("255 in hex", "0xff", None),
+]
+CURRENCY_BAD = ["x uf to clp", "abc to usd"]
+
+
+def run_currency():
+    fails = 0
+    for q, want, copy in CURRENCY:
+        d = json.loads(E.evaluate_json(q, "", False, "[]", RATES))
+        r = d["rows"][0] if d["rows"] else {"t": "<no rows>", "c": ""}
+        if not (d["ok"] and r["t"].replace(NNBSP, " ") == want) or (copy is not None and r["c"] != copy):
+            fails += 1
+            print("✗ %-32s -> %r / %r  (expected %r / %r)" % (q, r["t"], r["c"], want, copy))
+        elif VERBOSE:
+            print("  %-32s -> %s" % (q, r["t"]))
+    for q in CURRENCY_BAD:
+        if json.loads(E.evaluate_json(q, "", False, "[]", RATES))["ok"]:
+            fails += 1
+            print("✗ should have failed: %r" % q)
+    # no rates downloaded yet: a clear message, not a symbolic product u*f
+    d = json.loads(E.evaluate_json("3 uf to clp", "", False, "[]", "{}"))
+    if d["ok"] or "internet" not in d["rows"][0]["s"]:
+        fails += 1
+        print("✗ currency without rates:", d)
+    # a stored variable named like a currency wins
+    d = json.loads(E.evaluate_json("3 uf", "", False, json.dumps([{"name": "uf", "params": [], "value": "2"}]), RATES))
+    if not (d["ok"] and d["rows"][0]["t"] == "6"):
+        fails += 1
+        print("✗ stored variable uf:", d)
+    return fails, len(CURRENCY) + len(CURRENCY_BAD) + 2
+
+
 def main():
     fails = 0
     t_all = time.time()
@@ -222,6 +267,9 @@ def main():
         print("✗ full mode missing extras")
     session_fails, session_cases = run_session()
     fails += session_fails
+    cur_fails, cur_cases = run_currency()
+    fails += cur_fails
+    session_cases += cur_cases
     print("\n%d cases, %d failures, %.1f s" % (len(CASES) + len(BAD) + 3 + session_cases, fails, time.time() - t_all))
     sys.exit(1 if fails else 0)
 

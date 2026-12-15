@@ -82,6 +82,12 @@ object Completions {
 
     val KEYWORDS = listOf(kw("from"), kw("to"), kw("for"), kw("wrt"), kw("where"), kw("as"), kw("of"), kw("step"), kw("order"), kw("around"))
 
+    /** Currencies the engine converts with the downloaded rates (`3 uf to clp`). */
+    val CURRENCIES = listOf(
+        "uf" to "Unidad de Fomento", "clp" to "Chilean peso", "usd" to "dólar observado",
+        "utm" to "Unidad Tributaria", "eur" to "euro", "rates" to "today's UF, USD, EUR, UTM",
+    ).map { (w, hint) -> Completion(w, "$w ", 0, Completion.Kind.Keyword, hint) }
+
     val WOLFRAM = listOf(
         "Integrate", "Solve", "Sum", "Product", "D", "Limit", "Series", "N", "Factor", "Expand",
         "Simplify", "FullSimplify", "Apart", "FactorInteger", "PrimeQ", "Det", "Inverse", "Eigenvalues",
@@ -97,7 +103,7 @@ object Completions {
         Completion("|", " | ", 0, Completion.Kind.Keyword, "with: x^2 | x = 3"),
     )
 
-    val ALL = COMMANDS + FUNCTIONS + CONSTANTS + KEYWORDS + WOLFRAM + DEFINE.filter { it.label == "delvar" }
+    val ALL = COMMANDS + FUNCTIONS + CONSTANTS + KEYWORDS + CURRENCIES + WOLFRAM + DEFINE.filter { it.label == "delvar" }
 
     /** The user's own names, so Tab completes them too (`f` -> `f()`). */
     fun forVariables(vars: List<UserVar>): List<Completion> = vars.map { v ->

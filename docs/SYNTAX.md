@@ -99,6 +99,27 @@ It survives closing the app. `=` keeps its old meaning: an equation to solve, or
   number alone, so `ans * 2` works. A "Conversion factor" row shows what 1 unit is.
 * Library → **Units** has the common units to tap in.
 
+## Chilean currencies (CLP, UF, USD, UTM, EUR)
+
+Converted with the day's values (UF, dólar observado, euro, UTM), which the app downloads when it
+opens with internet and keeps for offline use (see DECISIONS.md §17). Names are case-insensitive and
+Spanish works: `pesos`, `dólares`, `euros`, `unidades de fomento`, `en`, `a`.
+
+| Input | Result |
+|---|---|
+| `3 uf to clp` · `3 uf en pesos` | `124 650.06 CLP` and the rate `1 UF = 41 550.02 CLP` |
+| `1 uf` · `2 utm` · `100000 clp` | no target: in pesos (pesos: in UF, USD and UTM) |
+| `50000 pesos en dólares` · `$1000000 to uf` · `1000 to usd` | a bare `$` or bare number is pesos |
+| `US$ 20 to clp` · `20 euros a pesos` | |
+| `3 uf + 200 usd to clp` · `2*(3 uf - 1 utm) ▸ usd` | any expression mixing currencies |
+| `10 uf to usd, eur` | several targets |
+| `rates` · `tasas` | today's values and when they were downloaded |
+
+* The subtitle shows the date each value is valid for and where it came from; if the last download
+  is more than a day old, a row says the rates are offline and how old they are.
+* A stored variable with the same name (`uf := 2`) wins over the currency.
+* Amounts in pesos are rounded to the peso unless they have cents (1 UF); the copy value keeps every digit.
+
 ## solve
 
 Any input containing `=`, `<`, `>`, `<=`, `>=` is solved automatically; `solve` makes it explicit.
