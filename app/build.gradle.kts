@@ -38,8 +38,8 @@ android {
         applicationId = "com.mattia.calculator"
         minSdk = 26                       // Android 8.0 (Chaquopy needs 24+, java.time needs 26)
         targetSdk = 37                    // Android 17 behaviour changes opted in
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
         ndk { abiFilters += abis }
     }
 
@@ -89,6 +89,12 @@ chaquopy {
         pip {
             install("sympy==1.14.0")
             install("mpmath==1.3.0")
+            // unit conversion (`1 mm to in`); pure Python, its dependencies pinned for reproducible builds
+            install("pint==0.26.2")
+            install("flexcache==0.3")
+            install("flexparser==0.4")
+            install("platformdirs==4.15.1")
+            install("typing_extensions==4.16.0")
         }
     }
 }

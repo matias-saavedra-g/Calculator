@@ -35,10 +35,16 @@ fall back to arbitrary-precision numerics (mpmath).
 
 ## 2. The pipeline for one query
 
-`evaluate_json(text, ans, quick)` → JSON `{"ok": bool, "rows": [{"t","s","c"}…], "ms": int}`
+`evaluate_json(text, ans, quick, defs)` → JSON `{"ok": bool, "rows": [{"t","s","c"}…], "ms": int, "store"?: {…}}`
 (`t` = result shown big, `s` = what was computed, `c` = what "Copy" puts on the clipboard).
 
+0. **Stored definitions** (`defs`, the app's `variables.json` list) are parsed into `VARS` (values) and
+   `FUNCS` (`sp.Lambda`), cached while the list doesn't change. The engine process keeps no state of
+   its own: it is killed on timeouts, so the app owns the definitions and sends them every time.
 1. **`ans`**: `\bans\b` is replaced by `(previous result)`, which is the copy value of the newest successful entry.
+   Then `name := value`, `f(x) := …`, `Define f(x) = …` and `delvar` / `clear` are handled
+   (`h_define`, `h_delvar`): the right-hand side is evaluated once (a plain expression, or any command
+   whose first row has a single value), and the reply carries a `store` change the app applies after Enter.
 2. **Wolfram Language translation** (`wolfram()`): capitalised `Head[args]` calls are rewritten with a
    bracket-matching recursive descent. A command that is the *whole* input becomes the natural-language
    form (`Integrate[f, {x,a,b}]` → `integrate (f) wrt x from (a) to (b)`) so it gets the nice labels.
@@ -57,6 +63,10 @@ fall back to arbitrary-precision numerics (mpmath).
    transformations are implicit multiplication (`2x`, `x y`), implicit application (`sin x`), function
    exponentiation (`sin^2 x`), `^` as power, decimals as rationals (`0.1 + 0.2` = exactly `3/10`), and
    splitting of unknown multi-letter symbols (`xy` → `x*y`) except known names.
+   Stored variables are put in the parser's local namespace, so `2a` uses the value and a name such as
+   `mass` or `cost` is not split. A command that has a variable (`int`, `d/dx`, `series`, `solve`) picks it
+   *before* the values are substituted (`P(…, subst=False)`), and that one variable is kept symbolic:
+   with `x := 2`, `int x^2` is still `x^3/3 + C`.
 6. **Compute** with SymPy (below), then **format**: `pretty()` turns `**` into `^`, `pi` into `π`,
    `oo` into `∞`, `I` into `i`, `E` into `e`, and drops `2*x` stars. Numbers get an exact row plus a
    10-digit decimal row. A bare expression also gets expanded/factored forms, roots, derivative and
@@ -135,18 +145,39 @@ Multiple integrals (`int int …`) are not supported as a single command. Integr
 `series` (Taylor/Laurent with `O(·)` term), `factor` (polynomials over ℚ, or integer factorisation),
 `expand`, `simplify`, `apart`, matrix `det/inv/eigenvals/rank/transpose`, arbitrary precision `N`.
 
-## 7. Limits and known gaps
+## 7. Units
+
+`<amount> <unit> to <unit>` is tried only when no command matched (just before "incomplete command"),
+so `255 in hex`, `sum 1 to 100`, `pi to 30 digits` and `lim x to 0 …` keep their meaning. It uses
+**[Pint](https://github.com/hgrecco/pint)** 0.26 (BSD-3, pure Python, offline): its registry knows
+~1000 units, all SI prefixes, plurals and full names, and affine units (°C, °F) that a plain scale
+factor can't express.
+
+1. Split at `to`/`into`/`▸` (then `in`/`as`) where the right side parses as a unit.
+2. Split the left side at the first word where the rest parses as a unit; what comes before is the
+   amount, evaluated by the calculator itself (`2279/1.5`, `sqrt 2`, stored variables), so it is exact
+   until the conversion. Nothing before the unit means 1 (`mm to in`). Failing that, Pint parses
+   the whole left side (`5 ft + 3 in`).
+3. `Quantity(amount, unit).to(target)`. Incompatible dimensions give an error naming both. `C`/`F`
+   alone are retried as °C/°F.
+
+The registry takes ~0.6 s to build on a desktop, so `warmup()` starts it on a background thread:
+the app is "ready" as soon as SymPy is, and the first conversion waits for the thread if needed.
+
+## 8. Limits and known gaps
 
 * SymPy is strong but not Mathematica. Some integrals that Wolfram Alpha solves in closed form come
   back as numeric values or "No closed form found".
 * Only a subset of the Wolfram Language is translated (see SYNTAX.md), not full Mathematica.
-* No step-by-step solutions, units, plots or multiple integrals (yet).
+* No step-by-step solutions, plots or multiple integrals (yet). Units only convert; they can't be
+  carried through a calculation (`2 m * 3 s`), and stored variables hold numbers, not quantities.
 * Very large exact computations hit the time limits (8 s preview, 45 s on Enter), are then
   killed, and show "Timed out".
 
-## 8. Testing
+## 9. Testing
 
-`engine-tests/test_engine.py` runs 122 assertions on desktop CPython with the same SymPy version
+`engine-tests/test_engine.py` runs 265 assertions on desktop CPython with the same SymPy version
 (whole suite ≈ 2 s): every row of the plugin's original test list, all new `int`/`sum` forms, the
-Wolfram subset, `ans`, quick mode, phone shortcuts and inputs that must fail gracefully. Every example
+Wolfram subset, `ans`, quick mode, phone shortcuts, `round`, units, a whole `:=` / `delvar` session
+(playing the app's part: applying each `store` change and sending the list back) and inputs that must fail gracefully. Every example
 shown inside the app (help sheet and empty state) is also run through the engine.

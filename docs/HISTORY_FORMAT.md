@@ -56,3 +56,31 @@ duplicate. Importing also accepts a bare JSON array of entries.
 
 The row format is the same `{t, s, c}` the Flow Launcher plugin uses, so the two can share tooling.
 For example, all inputs (Nushell): `open calculator-history-*.json | get entries.input`.
+
+## Stored variables: `files/variables.json`
+
+The definitions made with `:=` live in a second file, written the same atomic way and included in
+Android backup / device transfer. They are not part of history exports.
+
+```json
+{
+  "app": "Calculator",
+  "format": 1,
+  "vars": [
+    { "name": "a", "params": [], "value": "3", "shown": "3" },
+    { "name": "f", "params": ["x"], "value": "x**2 + 3", "shown": "x^2 + 3" },
+    { "name": "m", "params": [], "value": "Matrix([[1, 2], [3, 4]])", "shown": "[[1, 2], [3, 4]]" }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | the variable or function name |
+| `params` | parameter names of a function; empty for a variable |
+| `value` | the value in SymPy syntax (`sstr`), as computed when it was defined; the engine parses it back |
+| `shown` | the same value formatted for the screen |
+
+The engine is stateless: the app sends the `vars` list with every request, and the engine answers a
+`:=` or `delvar` with a `store` change (`{"set": {...}}`, `{"del": [names]}` or `{"clear": true}`)
+that the app applies after Enter.

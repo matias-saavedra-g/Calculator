@@ -4,25 +4,68 @@ Ported from the Flow Launcher "Solve" plugin (engine.py) and extended for the
 Android Calculator app. See docs/ENGINE.md for the full description.
 
 Public API (called from Kotlin through Chaquopy, see EngineService.kt):
-    evaluate_json(text, ans="", quick=False) -> JSON string
-        {"ok": bool, "rows": [{"t": title, "s": subtitle, "c": copy}], "ms": int}
+    evaluate_json(text, ans="", quick=False, defs="[]") -> JSON string
+        {"ok": bool, "rows": [{"t": title, "s": subtitle, "c": copy}], "ms": int,
+         "store": {"set": {...}} | {"del": [names]} | {"clear": true}   (only after := / delvar)}
     warmup() -> "ready"
 
 `quick=True` is used for the live preview while typing: it skips the expensive
 "extras" (roots / derivative / integral of a bare expression).
+`defs` is the JSON list of the user's stored definitions (`a := 2`, `f(x) := x^2`),
+kept by the app; the engine itself is stateless between requests.
 `strict` (kept from the plugin) only answers input that clearly looks like math.
 """
 import json
 import re
 import sys
+import threading
 import time
 
 import sympy as sp
+from mpmath.libmp import prec_to_dps
 from sympy.parsing.sympy_parser import (
     parse_expr, standard_transformations, implicit_multiplication,
     implicit_application, function_exponentiation, convert_xor, rationalize,
     split_symbols_custom, _token_splittable,
 )
+
+
+class Nope(Exception):
+    pass
+
+
+# ------------------------------------------------------------------- round
+def _round_real(x, n):
+    """x rounded to n decimal places, ties away from zero (as on a TI calculator, not
+    banker's rounding). Exact: works on the exact value, never on a binary float."""
+    if x.is_Float:
+        x = sp.Rational(str(x))
+    neg = bool(x < 0)
+    k = sp.floor(abs(x) * sp.Integer(10) ** n + sp.Rational(1, 2))
+    if neg:
+        k = -k
+    if n <= 0:
+        return k * sp.Integer(10) ** (-n)
+    q = k / sp.Integer(10) ** n
+    return sp.Float(q, max(15, len(str(abs(k))) + 1))
+
+
+def _round_eval(cls, x, n=None):
+    n = sp.Integer(0) if n is None else n
+    if not (x.is_number and n.is_number):
+        return None                                   # symbolic: stays round(x, n) until x has a value
+    if not n.is_Integer:
+        raise Nope("round(x, n): n must be a whole number of decimal places")
+    if x.is_extended_real is False or (x.is_extended_real is None and sp.im(sp.N(x)) != 0):
+        re_, im_ = sp.N(x, 50).as_real_imag()
+        return _round_real(re_, n) + sp.I * _round_real(im_, n)
+    if x in (sp.oo, -sp.oo, sp.zoo, sp.nan):
+        return x
+    return _round_real(x, n)
+
+
+# round(x) / round(x, n): a SymPy function, so `round(x, 2) where x = 1/3` also works.
+Round = type("round", (sp.Function,), {"nargs": (1, 2), "eval": classmethod(_round_eval)})
 
 # ---------------------------------------------------------------- namespace
 _FUNCS = """sin cos tan cot sec csc asin acos atan acot asec acsc atan2 sinh cosh
@@ -44,7 +87,7 @@ NS.update({
     "arcsinh": sp.asinh, "arccosh": sp.acosh, "arctanh": sp.atanh,
     "choose": sp.binomial, "nCr": sp.binomial, "ncr": sp.binomial,
     "npr": lambda n, k: sp.factorial(n) / sp.factorial(n - k), "nPr": lambda n, k: sp.factorial(n) / sp.factorial(n - k),
-    "fib": sp.fibonacci, "__builtins__": {},
+    "fib": sp.fibonacci, "round": Round, "__builtins__": {},
 })
 MATH_WORDS = {k for k in NS if k.islower() and not k.startswith("_")}
 NL_WORDS = set("""of for from to as with respect wrt the and at where when if is a an
@@ -71,10 +114,6 @@ T = (convert_xor,) + standard_transformations + (
 GREEK = "Α-Ωα-ωϑϕϵ"
 _ALLOWED = re.compile(r"[0-9A-Za-z_\s+\-*/^%().,=<>!|\[\]" + GREEK + "]*")
 PREF = "xyztuvwabcnmkrs"
-
-
-class Nope(Exception):
-    pass
 
 
 # ------------------------------------------------- Wolfram Language subset
@@ -534,6 +573,81 @@ def latex(s):
     return out.strip()
 
 
+# --------------------------------------------------------- user definitions
+# `a := 2`, `f(x) := x^2 + 1` (TI-Nspire `:=` / Define, MATLAB-style workspace). The app
+# keeps them in variables.json and sends them with every request as
+#   [{"name": "a", "params": [], "value": "2"}, {"name": "f", "params": ["x"], "value": "x**2 + 1"}]
+# `value` is SymPy's sstr() of the value computed when it was defined (as on the TI: the
+# right-hand side is evaluated once, with the definitions that existed then).
+VARS = {}       # name -> SymPy value   (variables)
+FUNCS = {}      # name -> sp.Lambda      (functions)
+_DEFS_SRC = None
+_STORE_NS = {k: getattr(sp, k) for k in dir(sp) if not k.startswith("_")}
+_STORE_NS.update(NS)
+_STORE_NS.update({"round": Round, "__builtins__": {}})
+_NAME = r"[A-Za-z" + GREEK + r"][A-Za-z0-9_" + GREEK + r"]*"
+_DEFINE = re.compile(
+    r"\s*(?:define\s+)?(" + _NAME + r")\s*(?:[(\[]\s*(" + _NAME + r"_?(?:\s*,\s*" + _NAME + r"_?)*)\s*[)\]])?"
+    r"\s*:=\s*(.+)", re.I | re.S)
+_DEFINE_TI = re.compile(
+    r"\s*define\s+(" + _NAME + r")\s*(?:[(\[]\s*(" + _NAME + r"_?(?:\s*,\s*" + _NAME + r"_?)*)\s*[)\]])?"
+    r"\s*=\s*(.+)", re.I | re.S)
+_DELVAR = re.compile(r"\s*(delvar|clearvars|clear|unassign)\b\s*(.*?)\s*", re.I | re.S)
+_RESERVED = {"ans", "define", "delvar", "clear", "clearvars", "unassign", "round"}
+
+
+def reserved(name):
+    low = name.lower()
+    if name in NS or low in _RESERVED:
+        return True
+    # one letter is always a valid name (except e, i, E, I); words such as `to`, `in`, `sin` are not
+    return len(name) > 1 and (low in NL_WORDS or low in MATH_WORDS or low in {w.lower() for w in NS})
+
+
+def _parse_stored(s, params=()):
+    if "__" in s:
+        raise ValueError("bad stored value")
+    loc = {n: sp.Symbol(n) for n in VARS}
+    loc.update(FUNCS)
+    loc.update({p: sp.Symbol(p) for p in params})
+    return parse_expr(s, local_dict=loc, global_dict=dict(_STORE_NS), transformations=standard_transformations)
+
+
+def load_defs(js):
+    """Rebuild VARS / FUNCS from the app's JSON (cached: unchanged JSON is not parsed again)."""
+    global _DEFS_SRC
+    js = js or "[]"
+    if js == _DEFS_SRC:
+        return
+    VARS.clear()
+    FUNCS.clear()
+    for d in json.loads(js):
+        try:
+            name, params = str(d["name"]), [str(p) for p in d.get("params") or []]
+            val = _parse_stored(str(d["value"]), params)
+            if params:
+                FUNCS[name] = sp.Lambda(tuple(sp.Symbol(p) for p in params), val)
+            else:
+                VARS[name] = val
+        except Exception:
+            pass                                    # one broken entry must not break the calculator
+    _DEFS_SRC = js
+
+
+def bind(e, keep=()):
+    """Replace stored variables left inside e (a value defined in terms of a name that was
+    defined later), except the names in `keep` (the variable of an integral, a solve …)."""
+    d = {sp.Symbol(n): v for n, v in VARS.items() if n not in keep}
+    if not d or not hasattr(e, "subs"):
+        return e
+    for _ in range(8):
+        new = e.subs(d)
+        if new == e:
+            break
+        e = new
+    return e
+
+
 # ------------------------------------------------------------------ parsing
 def clean(q):
     s = q.strip().rstrip("?").strip()
@@ -573,7 +687,7 @@ csch asinh acosh atanh arcsin arccos arctan ln log exp sqrt cbrt abs""".split(),
 
 def _fn_apply(m):
     w = m.group(0)
-    if w in NS or w in NL_WORDS:
+    if w in NS or w in NL_WORDS or w in VARS or w in FUNCS:     # a variable named `cost` is not cos(t)
         return w
     letters, digits, var = m.group(1), m.group(2), m.group(3)
     if digits and var:                       # cos2x
@@ -588,7 +702,9 @@ def _fn_apply(m):
     return w
 
 
-def P(s, loc=None):
+def P(s, loc=None, subst=True):
+    """Parse s. Stored variables are replaced by their values unless they are in `loc`
+    (bound variables) or subst is False (then they stay symbols: used to pick the variable)."""
     s = s.strip().strip(",;")
     if not s:
         raise Nope("empty")
@@ -596,14 +712,17 @@ def P(s, loc=None):
         raise Nope("unsupported characters")
     # sympy's implicit application chokes on "ln e^3" / "sin pi^2" (constant ^ power)
     s = re.sub(r"(?<=[A-Za-z] )(pi|e|i|E|I|oo|tau|phi)\^(-?[\w.]+|\([^()]*\))(?!\s*\^)", r"(\1^\2)", s)
-    r = parse_expr(s, local_dict=dict(loc or {}), global_dict=dict(NS), transformations=T)
+    local = {n: (v if subst else sp.Symbol(n)) for n, v in VARS.items()}
+    local.update(FUNCS)
+    local.update(loc or {})
+    r = parse_expr(s, local_dict=local, global_dict=dict(NS), transformations=T)
     if isinstance(r, (list, tuple)):
         r = sp.Matrix(r)
     if isinstance(r, (bool, int, float)):
         r = sp.sympify(r)
     if not isinstance(r, (sp.Basic, sp.MatrixBase)) or isinstance(r, sp.FunctionClass):
         raise Nope("not an expression")
-    return r
+    return bind(r, keep=(loc or {}).keys()) if subst else r
 
 
 def split_top(s):
@@ -624,7 +743,7 @@ def split_top(s):
 
 def symkey(sym):
     n = sym.name
-    return (PREF.index(n) if n in PREF else len(PREF), n)
+    return (n in VARS, PREF.index(n) if n in PREF else len(PREF), n)    # undefined names first
 
 
 def pick(expr, hint=None, loc=None):
@@ -632,6 +751,14 @@ def pick(expr, hint=None, loc=None):
         return sp.Symbol(hint)
     syms = sorted(expr.free_symbols, key=symkey)
     return syms[0] if syms else sp.Symbol("x")
+
+
+def parse_with_var(body, var=None):
+    """(expression, variable) for commands with an optional variable (d/dx, int, series).
+    The variable is chosen before stored values are substituted, so `int x^2` still
+    integrates in x when x := 2 is stored, while other stored names (a := 3) get their values."""
+    v = sp.Symbol(var) if var else pick(P(body, subst=False))
+    return P(body, {v.name: v}), v
 
 
 # --------------------------------------------------------------- formatting
@@ -653,7 +780,9 @@ def fmt(e):
         return ", ".join(fmt(x) for x in e)
     if isinstance(e, dict):
         return ", ".join("%s: %s" % (fmt(k), fmt(v)) for k, v in e.items())
-    if isinstance(e, sp.Float) or (isinstance(e, sp.Basic) and e.is_number and e.has(sp.Float)):
+    if isinstance(e, sp.Float):
+        return dec(e, max(15, prec_to_dps(e._prec)))     # round(x, 20) keeps all 20 decimals
+    if isinstance(e, sp.Basic) and e.is_number and e.has(sp.Float):
         return dec(e, 15)
     return pretty(sp.sstr(e))
 
@@ -744,12 +873,22 @@ def parse_rels(part, loc):
 
 def do_solve(text, vars_text=None):
     loc, want = {}, None
+    parts = split_top(re.sub(r"\s+and\s+", ",", text))
     if vars_text:
         names = [n for n in re.findall(r"[A-Za-z" + GREEK + r"]\w*", vars_text) if n != "and"]
         loc = {n: sp.Symbol(n) for n in names}
         want = [loc[n] for n in names]
+    elif VARS:
+        # Stored values are used (a := 3: `solve a x = 6` -> x = 2). When every unknown is a
+        # stored name (`solve x^2 = 4` with x := 2), solve for those instead of answering True.
+        names = set()
+        for part in parts:
+            for side in REL.split(part)[0::2]:
+                names |= {s.name for s in P(side, subst=False).free_symbols}
+        if names and all(n in VARS for n in names):
+            loc = {n: sp.Symbol(n) for n in names}
     rels = []
-    for part in split_top(re.sub(r"\s+and\s+", ",", text)):
+    for part in parts:
         r = parse_rels(part, loc)
         rels += r if r else [(P(part, loc), "=", sp.Integer(0))]
     syms = sorted(set().union(*[(a - b).free_symbols for a, _, b in rels]), key=symkey)
@@ -922,9 +1061,8 @@ ORD = {"first": 1, "second": 2, "third": 3, "fourth": 4, None: 1, "": 1}
 
 
 def h_deriv(body, var=None, n=1, at=None):
-    loc = {var: sp.Symbol(var)} if var else {}
-    e = P(body, loc)
-    v = pick(e, var)
+    e, v = parse_with_var(body, var)
+    loc = {v.name: v}
     res = sp.simplify(sp.diff(e, v, n))
     label = "d%s/d%s%s  of  %s" % ("^%d" % n if n > 1 else "", v, "^%d" % n if n > 1 else "", fmt(e))
     if at:
@@ -948,9 +1086,8 @@ def h_integral(body, var=None, a=None, b=None):
     """Indefinite:  ∫ f dv  -> F + C   (SymPy: heuristics, Risch, Meijer-G, manual rules).
     Definite:    ∫_a^b f dv -> exact value + decimal; numeric quadrature (mpmath,
     tanh-sinh) when SymPy finds no closed form; improper bounds (±∞) allowed."""
-    loc = {var: sp.Symbol(var)} if var else {}
-    e = P(body, loc)
-    v = pick(e, var)
+    e, v = parse_with_var(body, var)
+    loc = {v.name: v}
     if a is not None:
         lo, hi = P(a, loc), P(b, loc)
         label = "∫ %s d%s  from %s to %s" % (fmt(e), v, fmt(lo), fmt(hi))
@@ -1045,10 +1182,8 @@ def h_list(kind, items):
 
 
 def h_series(body, var=None, point=None, order=None):
-    loc = {var: sp.Symbol(var)} if var else {}
-    e = P(body, loc)
-    v = pick(e, var)
-    x0 = P(point, loc) if point else sp.Integer(0)
+    e, v = parse_with_var(body, var)
+    x0 = P(point, {v.name: v}) if point else sp.Integer(0)
     n = int(order) + 1 if order else 6
     res = sp.series(e, v, x0, n)
     return [row(fmt(res).replace("O(", "O("), "Series of %s around %s = %s" % (fmt(e), v, fmt(x0)), fmt(res.removeO()))]
@@ -1102,9 +1237,144 @@ def h_base(body, base):
     return [row(out, "%s in %s" % (n, {"hex": "hexadecimal", "bin": "binary", "oct": "octal"}.get(b, "decimal")))]
 
 
+# -------------------------------------------------------------------- units
+# `<amount> <unit> to|in|into|as|▸ <unit>` with the Pint library (offline unit registry,
+# SI prefixes, plurals, affine temperatures). Pint takes ~0.6 s to load on a desktop, so it
+# is imported lazily: warmup() starts a background thread, and the first conversion waits
+# for it if it hasn't finished.
+_UREG = None
+_UREG_LOCK = threading.Lock()
+_CONV_SEP = re.compile(r"(?=(\s+(?:to|into|in|as)\s+|\s*[▸▶►]\s*))", re.I)
+_UNIT_START = re.compile(r"(?<![A-Za-zµμΩ_°])[A-Za-zµμΩ°]")
+_TEMP_NAMES = {"C": "degC", "F": "degF"}
+
+
+def units():
+    global _UREG
+    with _UREG_LOCK:
+        if _UREG is None:
+            import pint
+            _UREG = pint.UnitRegistry()
+        return _UREG
+
+
+def preload_units():
+    try:
+        units()
+    except Exception:
+        pass
+
+
+def _unit_text(t):
+    t = t.strip()
+    for a, b in (("°C", "degC"), ("°F", "degF"), ("ºC", "degC"), ("ºF", "degF"), ("°", " deg"), ("º", " deg"),
+                 ("²", "^2"), ("³", "^3"), ("·", "*"), ("×", "*"), ("÷", "/"), ("−", "-"), ("–", "-"), ("Ω", "ohm")):
+        t = t.replace(a, b)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _amount(U, lhs):
+    """'227 kJ/kg' -> (Quantity, amount text, unit text) or None. The amount is any expression
+    the calculator understands (2279/1.5, sqrt 2, a stored variable); the unit is the rest."""
+    starts = [m.start() for m in _UNIT_START.finditer(lhs)]
+    for k in [k for k in starts if k > 0] + [k for k in starts if k == 0]:
+        num_t, unit_t = lhs[:k].strip().rstrip("*").strip(), lhs[k:].strip()
+        try:
+            u = U.parse_units(unit_t)
+        except Exception:
+            continue
+        if num_t:
+            try:
+                val = P(clean(num_t))
+            except Exception:
+                continue
+            if isinstance(val, sp.MatrixBase) or val.free_symbols or not val.is_number:
+                continue
+            if val.is_extended_real is False:
+                continue
+            mag = float(sp.N(val, 17))
+        else:
+            mag = 1
+        return U.Quantity(mag, u), num_t or "1", unit_t
+    try:                                          # compound amounts: `5 ft + 3 in to cm`
+        q = U.parse_expression(lhs)
+        if isinstance(q, U.Quantity) and not q.dimensionless:
+            return q, None, lhs
+    except Exception:
+        pass
+    return None
+
+
+def _is_offset(*us):
+    return any(re.search(r"Celsius|Fahrenheit|Rankine|Reaumur|delta_", str(u)) for u in us)
+
+
+def h_units(src):
+    if not _CONV_SEP.search(src):
+        return None
+    text = _unit_text(src)
+    seps = sorted(((m.start(), m.start() + len(m.group(1)), m.group(1).strip().lower()) for m in _CONV_SEP.finditer(text)),
+                  key=lambda t: t[2] in ("in", "as"))         # `to` / `into` / ▸ before `in` / `as`
+    if not seps:
+        return None
+    try:
+        U = units()
+        import pint
+    except Exception:
+        return None
+    for a, b, _ in seps:
+        lhs, rhs = text[:a].strip(), text[b:].strip()
+        if not lhs or not re.search(r"[A-Za-zµμ]", rhs):
+            continue
+        try:
+            target = U.parse_units(rhs)
+        except Exception:
+            continue
+        got = _amount(U, lhs)
+        if got is None:
+            continue
+        q, num_t, unit_t = got
+        try:
+            r = q.to(target)
+        except pint.DimensionalityError:
+            # `100 F to C`: on their own, C and F mean degrees, not coulomb / farad
+            if unit_t in _TEMP_NAMES or rhs in _TEMP_NAMES:
+                try:
+                    q = U.Quantity(q.magnitude, _TEMP_NAMES.get(unit_t, unit_t)) if num_t is not None else q
+                    target = U.parse_units(_TEMP_NAMES.get(rhs, rhs))
+                    r = q.to(target)
+                except Exception:
+                    r = None
+            else:
+                r = None
+            if r is None:
+                raise Nope("can't convert %s %s to %s %s" % (
+                    q.units, q.dimensionality, target, U.Quantity(1, target).dimensionality))
+        mag = sp.Float(float(r.magnitude), 17)
+        u_out, u_in = format(r.units, "~P") or str(r.units), format(q.units, "~P") or str(q.units)
+        shown_in = "%s %s" % (fmt_amount(num_t), u_in) if num_t is not None else lhs
+        rows = [row("%s %s" % (dec(mag), u_out), "%s  →  %s" % (shown_in, u_out), dec(mag, 15))]
+        if not _is_offset(q.units, target) and num_t not in (None, "1"):
+            one = U.Quantity(1, q.units).to(target).magnitude
+            rows.append(row("1 %s = %s %s" % (u_in, dec(sp.Float(float(one), 17)), u_out), "Conversion factor",
+                            dec(sp.Float(float(one), 17), 15)))
+        if dec(mag, 15) != dec(mag):
+            rows.append(row("%s %s" % (dec(mag, 15), u_out), "More digits", dec(mag, 15)))
+        return rows
+    return None
+
+
+def fmt_amount(t):
+    try:
+        return fmt(P(clean(t)))
+    except Exception:
+        return t
+
+
 I = re.I
 
-def interpret(s, raw):
+def interpret(s, raw, src=None):
+    """s: cleaned input; raw: as typed; src: before clean() (unit names must not be rewritten)."""
     had_decimal = bool(re.search(r"\d\.\d", s))
     fm = lambda pat: re.fullmatch(pat, s, I)
 
@@ -1126,7 +1396,7 @@ def interpret(s, raw):
     # sum k^2 from 1 to 10   (variable inferred from the expression)
     m = fm(SUMK + r"\s+(?:of\s+)?(.+?),?\s+(?:from|for|over)\s+(.+?)" + TO + r"(.+)")
     if m:
-        e = P(m.group(2))
+        e = P(m.group(2), subst=False)
         return h_sum(m.group(1).lower(), m.group(2), str(pick(e)), m.group(3), m.group(4))
     # sum 1, 2, 3, 4   |  sum [1, 2, 3]
     m = fm(SUMK + r"\s+(?:of\s+)?\[?\s*([^\[\]]+?,[^\[\]]+?)\s*\]?")
@@ -1189,7 +1459,11 @@ def interpret(s, raw):
     m = fm(r"(.+?)\s+(?:in|to|as)\s+(hex|hexadecimal|binary|bin|octal|oct|decimal)")
     if m:
         return h_base(m.group(1), m.group(2))
-    m = fm(r"(.+?)\s+(?:to|with)\s+(\d+)\s+(?:digits|decimals|decimal\s+places|places)") or None
+    m = fm(r"(.+?),?\s+(?:to|with|rounded\s+to)\s+(\d+)\s+(?:decimals|decimal\s+places|places)")
+    if m:
+        e = P(m.group(1))
+        return show(Round(e, int(m.group(2))), "%s rounded to %s decimal places" % (fmt(e), m.group(2)), extras=False)
+    m = fm(r"(.+?)\s+(?:to|with)\s+(\d+)\s+(?:significant\s+)?digits") or None
     m2 = fm(r"(\d+)\s+digits\s+of\s+(.+)")
     if m or m2:
         body, n = (m.group(1), m.group(2)) if m else (m2.group(2), m2.group(1))
@@ -1199,12 +1473,19 @@ def interpret(s, raw):
     if m:
         e = P(m.group(1))
         return [row(dec(e, 15), "Numeric value of %s" % fmt(e))]
-    m = fm(r"(.+?),?\s+(?:where|when|at|with|if|for)\s+([a-zΑ-Ωα-ωϑϕϵ]\w*\s*=.+)")
+    # `f where x = 2`, and the TI-Nspire "with" operator `f | x = 2`: a value for this line only
+    m = (fm(r"(.+?),?\s+(?:where|when|at|with|if|for)\s+([a-zΑ-Ωα-ωϑϕϵ]\w*\s*=.+)")
+         or fm(r"(.+?)\s*\|\s*([a-zΑ-Ωα-ωϑϕϵ]\w*\s*=.+)"))
     if m:
         subs = parse_assign(m.group(2), None)
         e = P(m.group(1), {k.name: k for k in subs})
         return show(e.subs(subs), "%s  where  %s" % (fmt(e), ", ".join("%s = %s" % (k, fmt(x)) for k, x in subs.items())),
                     had_decimal, extras=False)
+
+    # `1 mm to in`, `227 kJ/kg to kcal/kg`: only tried when no command matched
+    rows = h_units(src if src is not None else s)
+    if rows:
+        return rows
 
     # a command word that no handler accepted means the input is incomplete
     m = re.match(r"(solve|int|integrate|integral|antiderivative|sum|summation|prod|product|lim|limit|"
@@ -1243,6 +1524,79 @@ def squash(t):
     return re.sub(r"[\s*]", "", t).lower()
 
 
+STORE = None       # set by h_define / h_delvar; evaluate_json returns it to the app
+
+
+def h_define(name, params, body, raw):
+    """`a := 2`, `f(x) := x^2 + 1`, `define g(t) = t/2`, `f[x_] := x^2` (Wolfram)."""
+    global STORE
+    ps = [p.strip().rstrip("_") for p in params.split(",")] if params else []
+    for n in [name] + ps:
+        if reserved(n):
+            raise Nope("'%s' is a built-in name: pick another one" % n)
+    if len(set(ps)) != len(ps) or name in ps:
+        raise Nope("A name is repeated in the definition")
+    text = clean(wolfram(latex(body)))
+    loc = {p: sp.Symbol(p) for p in ps}
+    try:
+        val = P(text, loc)
+    except Exception:
+        if ps:
+            raise
+        res = interpret(text, body, body)          # a := int x^2 from 0 to 1,  r := solve 2r = 3
+        if not res or not res[0].get("c"):
+            raise Nope("That has no single value to store")
+        try:
+            val = P(clean(res[0]["c"]))
+        except Exception:
+            raise Nope("'%s' can't be stored as a value" % res[0]["t"])
+    if isinstance(val, sp.MatrixBase) and ps:
+        raise Nope("A function must give a number or an expression")
+    syms = val.free_symbols | {f.func for f in (val.atoms(sp.core.function.AppliedUndef) if hasattr(val, "atoms") else ())}
+    if any(getattr(x, "name", str(x)) == name for x in syms):
+        raise Nope("%s can't be defined in terms of itself (it has no value yet)" % name)
+    stored = "Matrix(%s)" % sp.sstr(val.tolist()) if isinstance(val, sp.MatrixBase) else sp.sstr(val)
+    try:
+        _parse_stored(stored, ps)
+    except Exception:
+        raise Nope("This value can't be stored")
+    shown = fmt(val)
+    head = "%s(%s)" % (name, ", ".join(ps)) if ps else name
+    STORE = {"set": {"name": name, "params": ps, "value": stored, "shown": shown}}
+    what = "function" if ps else ("redefined" if name in VARS else "variable")
+    sub = ("Enter stores %s" % head) if QUICK else ("%s := …  %s" % (head, "stored until you delete it (delvar %s)" % name))
+    if ps:
+        return [row("%s = %s" % (head, shown), sub, shown)]
+    if isinstance(val, sp.MatrixBase) or not val.is_number:
+        return [row(shown, sub)]
+    rows = number_rows(val, sub)
+    if what == "redefined" and not QUICK:
+        rows.append(row(fmt(VARS[name]), "Previous value of %s" % name))
+    return rows
+
+
+def h_delvar(cmd, names_text):
+    """`delvar a, f` (TI-Nspire), `clear a` / `clear all` / `clearvars` (MATLAB)."""
+    global STORE
+    names = [n for n in re.split(r"[\s,\[\]()]+", names_text.strip()) if n]
+    everything = (not names and cmd.lower() in ("clear", "clearvars")) or [n.lower() for n in names] == ["all"]
+    defined = list(VARS) + list(FUNCS)
+    if everything:
+        if not defined:
+            return [row("Nothing to delete", "No variables or functions are defined")]
+        STORE = {"clear": True}
+        return [row("Delete all %d definitions" % len(defined) if QUICK else "Deleted all %d definitions" % len(defined),
+                    ", ".join(defined), "")]
+    if not names:
+        raise Nope("Write the names to delete, e.g. delvar a, f")
+    missing = [n for n in names if n not in VARS and n not in FUNCS]
+    if missing:
+        raise Nope("%s %s not defined" % (", ".join(missing), "is" if len(missing) == 1 else "are"))
+    STORE = {"del": names}
+    return [row(("Delete " if QUICK else "Deleted ") + ", ".join(names),
+                "Enter deletes them" if QUICK else "Variables", "")]
+
+
 def evaluate_full(text, strict=False, ans=""):
     """-> (ok, rows). `ans` is the copy value of the previous result."""
     raw = text.strip()
@@ -1254,13 +1608,24 @@ def evaluate_full(text, strict=False, ans=""):
             if not ans:
                 return False, [row("No previous answer", "`ans` refers to the last result in your history", raw)]
             src = re.sub(r"\bans\b", "(%s)" % ans, src)
+        if not strict:
+            m = _DEFINE.fullmatch(src) or _DEFINE_TI.fullmatch(src)
+            if m:
+                return True, h_define(m.group(1), m.group(2), m.group(3), raw)
+            if ":=" in src:
+                raise Nope("Write  name := value  (a := 2)  or  f(x) := expression")
+            m = _DELVAR.fullmatch(src)
+            if m:
+                return True, h_delvar(m.group(1), m.group(2))
         s = clean(wolfram(latex(src)))
+    except Nope as exc:
+        return False, [row("Couldn't interpret that", str(exc)[:120], raw)]
     except Exception as exc:
         return False, [row("Couldn't interpret that", "%s: %s" % (type(exc).__name__, str(exc)[:120]), raw)]
     if strict and not plausible(raw, s):
         return True, []
     try:
-        rows = interpret(s, raw)
+        rows = interpret(s, raw, src)
     except RecursionError:
         return False, [row("Too complex", "The expression is nested too deeply", raw)]
     except Exception as exc:
@@ -1283,26 +1648,32 @@ def evaluate(text, strict=False, ans=""):
 QUICK = False
 
 
-def evaluate_json(text, ans="", quick=False):
+def evaluate_json(text, ans="", quick=False, defs="[]"):
     """Bridge for Kotlin (Chaquopy). Always returns a JSON string, never raises."""
-    global QUICK
+    global QUICK, STORE
     t0 = time.perf_counter()
-    QUICK = bool(quick)
+    QUICK, STORE = bool(quick), None
     try:
+        load_defs(str(defs or "[]"))
         ok, rows = evaluate_full(str(text), False, str(ans or ""))
     except BaseException as exc:  # noqa: B902 - nothing may escape into the JVM
         ok, rows = False, [row("Engine error", "%s: %s" % (type(exc).__name__, str(exc)[:120]), str(text))]
     finally:
         QUICK = False
     rows = [{"t": str(r["t"]), "s": str(r.get("s", "")), "c": str(r.get("c", r["t"]))} for r in rows]
-    return json.dumps({"ok": ok, "rows": rows, "ms": int((time.perf_counter() - t0) * 1000)},
-                      ensure_ascii=False)
+    out = {"ok": ok, "rows": rows, "ms": int((time.perf_counter() - t0) * 1000)}
+    if ok and STORE:
+        out["store"] = STORE
+    STORE = None
+    return json.dumps(out, ensure_ascii=False)
 
 
 def warmup():
-    """Import + exercise the hot paths once so the first real query is fast."""
+    """Import + exercise the hot paths once so the first real query is fast. The unit
+    registry (Pint) loads in the background, so it doesn't delay "ready"."""
     for q in ("1+1", "x^2 = 4", "int x^2", "d/dx sin x"):
         evaluate_full(q)
+    threading.Thread(target=preload_units, name="units-preload", daemon=True).start()
     return "ready"
 
 

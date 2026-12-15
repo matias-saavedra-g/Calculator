@@ -24,16 +24,26 @@ d/dx x^3 e^x                    x^2*(x + 3)*exp(x)
 lim x->0 sin(x)/x               1
 Integrate[Sin[x]^2, {x, 0, Pi}] π/2
 ans * 2                         uses the last result
+a := 3                          stores a (until `delvar a`), like the TI-Nspire
+f(x) := x^2 + a                 a function: f(4) = 19
+round(2279/1.5, 3)              1519.333
+227 kJ/kg to kcal/kg            54.2543021 kcal/kg
+100 °C to °F                    212 °F
 ```
 
 * **Keywords:** `solve` solves, `int` integrates (indefinite or definite), `sum` adds all numbers
   in a range (or a series), plus `d/dx`, `lim`, `factor`, `expand`, `simplify`, `taylor`, matrices…
   Full reference: [docs/SYNTAX.md](docs/SYNTAX.md).
-* **Live preview** of the result while you type; Enter (keyboard "Go" key or the ↵ button) stores it.
+* **Live preview** of the result while you type, with the decimal value under a fraction;
+  Enter (keyboard "Go" key or the ↵ button) stores it.
+* **Variables and functions** with `:=` (TI-Nspire style), kept until you delete them; `|` / `where`
+  for one-line values. The library's **Vars** tab lists them, like a MATLAB workspace.
+* **Unit conversion** without a mode: `1 mm to in`, `60 mph to km/h`, `100 C to F` (offline, Pint).
+* **`round(x, n)`** to n decimal places.
 * **Accessory bar on top of the keyboard:** `⇤⇥` Tab accepts the gray suggestion, a **library**
   button, `↑`/`↓` history navigation, and a fuzzy **history search** button (Ctrl+R style).
-* **Library** (like the TI-Nspire catalog): a pop-up card with commands, functions, symbols, Greek
-  and Latin letters and LaTeX templates; tap one to insert it at the caret.
+* **Library** (like the TI-Nspire catalog): a pop-up card with commands, functions, your variables,
+  units, symbols, Greek and Latin letters and LaTeX templates; tap one to insert it at the caret.
 * **LaTeX input:** `\int_0^1 x^2\,dx`, `\sum_{n=1}^{\infty} \frac{1}{n^2}`, `\frac{d}{dx} \sin x`,
   `\lim_{x \to 0} …` are understood as typed. Greek letters are variables (`solve 2θ = π`).
 * **Shell-like memory:** fish-style autosuggestions from history, de-duplicated history, `ans`.

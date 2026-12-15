@@ -119,7 +119,59 @@ becomes the matching command (`int … from … to …`) so it gets the same ans
 ## 12. Things deliberately left out
 
 Custom keypad (against the brief), cloud sync, accounts, analytics, ads, network permission (none
-requested), plots, units, step-by-step solutions. These are good candidates for later.
+requested), plots, step-by-step solutions. These are good candidates for later. (Units were on this
+list until 1.2.0, see 14.)
+
+## 13. Stored variables: `:=` like the TI-Nspire, kept by the app (2026-12-15)
+
+* **Syntax.** `:=` stores (TI-Nspire, Maple, Pascal); `=` stays an equation, so nothing that worked
+  before changes meaning. Also `Define f(x) = …` (TI), `f[x_] := …` (Wolfram), `delvar` (TI) and
+  `clear` / `clear all` / `clearvars` (MATLAB). The TI "with" operator `|` was added for one-line values.
+* **Evaluate once, at definition** (TI and MATLAB semantics) rather than storing a formula that is
+  re-evaluated: what you see when you press Enter is what is stored. Names without a value stay
+  symbols and are filled in later, so the order of definitions rarely matters.
+* **The app owns the state, not the engine.** The engine process is killed on every timeout, so
+  anything kept there would vanish. `variables.json` (AtomicFile, like the history) is sent with each
+  request; the engine caches the parsed list while it is unchanged. Values are stored as SymPy text,
+  readable in the file and parsed back with a restricted namespace.
+* **Preview never stores.** The engine reports the change in quick mode too; the app applies it only after Enter.
+* **The variable of a command is not replaced.** On a real TI, `x:=2` followed by `solve(x^2=4,x)` fails
+  until `DelVar x`. Here the variable of `int`/`d/dx`/`series`/`solve` is chosen first and kept
+  symbolic, so a stored `x` never breaks calculus.
+* **Library tab "Vars"** is the workspace view (MATLAB/Octave): every definition with its value,
+  tap to insert, ✕ to delete.
+
+## 14. Units: Pint, offline, recognised without a mode (2026-12-15)
+
+| Option | Verdict |
+|---|---|
+| **Pint 0.26 (pure Python)** ✅ | ~1000 units with every SI prefix, plurals and full names (`kilojoules per kilogram`), affine temperatures, dimensionality errors. Pure-Python wheels, so Chaquopy installs it like SymPy. BSD-3. Adds ~1 MB. Its own expression parser handles `5 ft + 3 in`. |
+| `sympy.physics.units` | Already in the APK, but units are plain scale factors: no °C/°F offsets, few aliases, no plural/full-name parsing, and converting means building the unit expressions ourselves. |
+| A web API | Needs network permission and sends queries off-device. Rejected for the same reasons as in 1: the calculator works offline. |
+
+Pint loads in ~0.6 s on a desktop, so it is imported on a background thread after warm-up instead of
+delaying start-up. Conversions are recognised only after every command failed to match, so no
+existing input changes meaning. The calorie is the thermochemical one (4.184 J), which is what
+nutrition labels use.
+
+## 15. round() and the decimal under the preview (2026-12-15)
+
+`round(x, n)` matches the TI-Nspire: `n` decimal places, ties away from zero (SymPy's own `round` is
+banker's rounding: `round(2.5)` = `2`). It is a SymPy function, so it rounds the exact value and stays
+symbolic until its argument has a value (`round(x, 2) | x = 1/3`). The engine already returned a decimal
+row next to every exact fraction; the live preview now shows that second row, so `2279/3` gives its
+decimal without pressing Enter.
+
+## 16. How this release was built (process note)
+
+The three features were written in one session, not by parallel sub-agents. Research on 2026-12-15:
+Anthropic reports multi-agent runs use ~15× the tokens of a chat and calls coding "less
+parallelizable" than research; Cognition argues parallel agents that don't share context make
+conflicting decisions; community reports agree that git worktrees prevent file collisions but not
+semantic conflicts. All three features change the same function (`interpret()`), the same parser
+(`P()`) and the same library, and they interact (`to` for units vs `to 3 decimals` vs `sum 1 to 100`;
+variable names vs unit names), so parallel agents would have re-read the same code and produced
+overlapping edits to reconcile.
 
 ## Sources
 
@@ -134,3 +186,7 @@ requested), plots, units, step-by-step solutions. These are good candidates for 
 * Material 3 guidelines (dynamic colour, chips, sheets): https://m3.material.io/
 * Chaquopy docs and changelog: https://chaquo.com/chaquopy/doc/current/android.html, https://chaquo.com/chaquopy/doc/current/changelog.html
 * SymPy integration internals: https://docs.sympy.org/latest/modules/integrals/integrals.html
+* Pint: https://github.com/hgrecco/pint, https://pint.readthedocs.io/
+* Anthropic, multi-agent research system: https://www.anthropic.com/engineering/multi-agent-research-system
+* Cognition, "Don't Build Multi-Agents": https://cognition.ai/blog/dont-build-multi-agents
+* Claude Code worktrees: https://code.claude.com/docs/en/worktrees

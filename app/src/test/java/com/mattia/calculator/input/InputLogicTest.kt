@@ -1,5 +1,7 @@
 package com.mattia.calculator.input
 
+import com.mattia.calculator.model.StoreChange
+import com.mattia.calculator.model.UserVar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -149,9 +151,56 @@ class LibraryTest {
     }
 
     @Test fun every_tab_has_items_and_unique_keys() {
-        for (t in Library.TABS) {
+        for (t in Library.tabs(VARS)) {
             assertTrue(t.title, t.sections.all { it.items.isNotEmpty() })
             for (s in t.sections) assertEquals(s.title, s.items.size, s.items.map { it.label }.toSet().size)
         }
     }
+
+    @Test fun varsTabListsDefinitionsAndExplainsWhenEmpty() {
+        val stored = Library.varsTab(VARS).sections.first()
+        assertTrue(stored.deletable)
+        assertEquals(listOf("a", "f(x)"), stored.items.map { it.label })
+        assertEquals("= 3", stored.items[0].hint)
+        assertEquals("f()", stored.items[1].insert)          // a function is inserted with the caret inside ( )
+        val empty = Library.varsTab(emptyList()).sections.first()
+        assertTrue(empty.items.isEmpty() && empty.empty.isNotBlank())
+    }
+
+    @Test fun unitIsInsertedAsAWord() {
+        val mm = Library.UNITS.flatMap { it.items }.first { it.label == "mm" }
+        assertEquals("1 mm", Library.insert("1", 1, 1, mm).text)
+    }
+
+    companion object {
+        val VARS = listOf(UserVar("a", value = "3"), UserVar("f", listOf("x"), "x**2 + 1", "x^2 + 1"))
+    }
+}
+
+class VariablesTest {
+    private val a = UserVar("a", value = "3")
+    private val f = UserVar("f", listOf("x"), "x**2", "x^2")
+
+    @Test fun setAddsAndRedefinitionKeepsPlace() {
+        val vars = StoreChange(set = f).applyTo(listOf(a))
+        assertEquals(listOf("a", "f"), vars.map { it.name })
+        val redefined = StoreChange(set = UserVar("a", value = "4")).applyTo(vars)
+        assertEquals(listOf("a", "f"), redefined.map { it.name })
+        assertEquals("4", redefined[0].value)
+    }
+
+    @Test fun deleteAndClear() {
+        assertEquals(listOf(f), StoreChange(del = listOf("a")).applyTo(listOf(a, f)))
+        assertTrue(StoreChange(clear = true).applyTo(listOf(a, f)).isEmpty())
+    }
+
+    @Test fun headShowsParameters() = assertEquals("f(x)", f.head)
+
+    @Test fun userNamesAreCompleted() {
+        val s = Completions.suggest("2 cos", 5, extra = Completions.forVariables(listOf(UserVar("cost", value = "10"))))
+        assertTrue(s.map { it.label }.toString(), s.any { it.label == "cost" && it.hint == "= 10" })
+        assertEquals("f()", Completions.forVariables(listOf(f)).single().insert)
+    }
+
+    @Test fun roundIsAFunction() = assertEquals("round()", Completions.suggest("rou", 3).first().insert)
 }

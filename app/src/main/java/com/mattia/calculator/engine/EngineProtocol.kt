@@ -3,7 +3,7 @@ package com.mattia.calculator.engine
 /**
  * Messenger protocol between the UI process and the `:engine` process.
  *
- * Request  : Message(what = MSG_*, arg1 = request id, data = {text, ans, quick}, replyTo = client)
+ * Request  : Message(what = MSG_*, arg1 = request id, data = {text, ans, quick, defs}, replyTo = client)
  * Response : Message(what = same, arg1 = same id, arg2 = engine pid, data = {json} or {error})
  */
 internal object EngineProtocol {
@@ -13,6 +13,8 @@ internal object EngineProtocol {
     const val KEY_TEXT = "text"
     const val KEY_ANS = "ans"
     const val KEY_QUICK = "quick"
+    /** JSON list of the stored definitions (see UserVar). */
+    const val KEY_DEFS = "defs"
     const val KEY_JSON = "json"
     const val KEY_ERROR = "error"
 }

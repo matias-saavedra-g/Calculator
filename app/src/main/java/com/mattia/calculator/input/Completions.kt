@@ -1,5 +1,7 @@
 package com.mattia.calculator.input
 
+import com.mattia.calculator.model.UserVar
+
 /**
  * Autocomplete behind the Tab key + fish-style ghost suggestions (and the item lists the library reuses).
  * Pure Kotlin (no Android types) so it is unit-tested on the JVM.
@@ -65,7 +67,7 @@ object Completions {
     )
 
     val FUNCTIONS = listOf(
-        fn("sqrt", "√x"), fn("cbrt", "∛x"), fn("root", "root(x, n)"), fn("abs", "|x|"), fn("sin"), fn("cos"), fn("tan"), fn("cot"),
+        fn("sqrt", "√x"), fn("round", "round(x, n): n decimals"), fn("cbrt", "∛x"), fn("root", "root(x, n)"), fn("abs", "|x|"), fn("sin"), fn("cos"), fn("tan"), fn("cot"),
         fn("sec"), fn("csc"), fn("asin", "sin⁻¹"), fn("acos", "cos⁻¹"), fn("atan", "tan⁻¹"), fn("sinh"), fn("cosh"), fn("tanh"),
         fn("ln", "natural log"), fn("log", "log(x, b)"), fn("log2"), fn("log10"), fn("exp", "eˣ"), fn("floor", "⌊x⌋"), fn("ceil", "⌈x⌉"),
         fn("gcd"), fn("lcm"), fn("binomial", "n choose k"), fn("factorial", "n!"), fn("gamma", "Γ(x)"), fn("erf"), fn("zeta", "ζ(s)"),
@@ -86,7 +88,22 @@ object Completions {
         "Sqrt", "Sin", "Cos", "Tan", "Log", "Exp", "Abs",
     ).map { wl(it) }
 
-    val ALL = COMMANDS + FUNCTIONS + CONSTANTS + KEYWORDS + WOLFRAM
+    /** Defining and deleting stored variables (shown in the library's Vars tab, completed by Tab). */
+    val DEFINE = listOf(
+        Completion(":=", " := ", 0, Completion.Kind.Keyword, "store: a := 2"),
+        Completion("f(x) :=", "f(x) := ", 0, Completion.Kind.Command, "define a function"),
+        cmd("delvar", hint = "delvar a, f  (delete)"),
+        Completion("clear all", "clear all", 0, Completion.Kind.Command, "delete every definition"),
+        Completion("|", " | ", 0, Completion.Kind.Keyword, "with: x^2 | x = 3"),
+    )
+
+    val ALL = COMMANDS + FUNCTIONS + CONSTANTS + KEYWORDS + WOLFRAM + DEFINE.filter { it.label == "delvar" }
+
+    /** The user's own names, so Tab completes them too (`f` -> `f()`). */
+    fun forVariables(vars: List<UserVar>): List<Completion> = vars.map { v ->
+        if (v.isFunction) Completion(v.name, "${v.name}()", 1, Completion.Kind.Function, "${v.head} = ${v.shown}")
+        else Completion(v.name, v.name, 0, Completion.Kind.Constant, "= ${v.shown}")
+    }
 
     private fun tex(label: String, insert: String, caretBack: Int = 0, hint: String = "") =
         Completion(label, insert, caretBack, Completion.Kind.Latex, hint)
@@ -189,7 +206,8 @@ object Completions {
      * Completions for the word at the caret. Prefix matches first (commands first when the
      * word starts the line), then fuzzy subsequence matches ("sqr" -> sqrt, "itg" -> integrate).
      */
-    fun suggest(text: String, caret: Int, limit: Int = 12): List<Completion> {
+    fun suggest(text: String, caret: Int, limit: Int = 12, extra: List<Completion> = emptyList()): List<Completion> {
+        val all = if (extra.isEmpty()) ALL else extra + ALL
         if (text.isBlank()) return STARTERS
         val (start, word) = wordAt(text, caret)
         if (start > 0 && text[start - 1] == '\\') {
@@ -204,7 +222,7 @@ object Completions {
             return if (prev == ' ') contextual(text.substring(0, caret)) else emptyList()
         }
         val atLineStart = text.substring(0, start).isBlank()
-        val prefix = ALL.filter { it.label.startsWith(word, ignoreCase = true) && !(it.label == word && it.insert.trim() == word) }
+        val prefix = all.filter { it.label.startsWith(word, ignoreCase = true) && !(it.label == word && it.insert.trim() == word) }
             .sortedWith(
                 compareBy<Completion>(
                     { !it.label.startsWith(word) },                                   // exact-case first
@@ -214,7 +232,7 @@ object Completions {
                 ),
             )
         val fuzzy = if (word.length < 2) emptyList() else
-            Fuzzy.rank(word, ALL.filter { it !in prefix && it.label.first().equals(word.first(), true) }) { it.label }
+            Fuzzy.rank(word, all.filter { it !in prefix && it.label.first().equals(word.first(), true) }) { it.label }
                 .filter { it.second.score >= word.length * 16 }
                 .map { it.first }
         return (prefix + fuzzy).distinctBy { it.label }.take(limit)

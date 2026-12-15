@@ -19,13 +19,85 @@ except Wolfram Language calls, which must be capitalised (`Sin[x]`).
 | `factor 360`, `is 97 prime` | `2^3 × 3^2 × 5`, `Yes` |
 | `what is 3 times 4 plus 2` | natural language: `14` |
 | `ans * 2` | `ans` = the last successful result |
+| `round(2279/1.5, 3)` · `2279/1.5 to 3 decimals` | `1519.333` (see [round](#round)) |
 
 Functions: `sin cos tan cot sec csc asin acos atan sinh cosh tanh ln log log2 log10 exp sqrt cbrt
-abs floor ceil gcd lcm binomial factorial gamma erf zeta max min mod re im arg conjugate isprime
+abs round floor ceil gcd lcm binomial factorial gamma erf zeta max min mod re im arg conjugate isprime
 prime fibonacci totient`. Constants: `pi` (π), `e`, `i`, `oo`/`infinity` (∞), `phi`, `tau`, `deg`.
 
 **Phone shortcut:** a function name followed directly by one letter is applied to it:
 `sinx` = `sin(x)`, `lnx` = `ln(x)`, `cos2x` = `cos(2x)`, `sinhx` = `sinh(x)`.
+
+A fraction result also shows its decimal value right under the live preview (`2279/3` →
+`= 2279/3` and `≈ 759.6666667`), and a decimal result shows its exact fraction, without pressing Enter.
+
+## round
+
+`round(x, n)` rounds to `n` decimal places, like `round(` on the TI-Nspire. `x` can be any
+expression that gives a number. Ties go away from zero (`round(2.5)` = `3`, `round(0.125, 2)` = `0.13`):
+the exact value is rounded, never a binary float, so there are no `2.675 → 2.67` surprises.
+
+| Input | Result |
+|---|---|
+| `round(2279/1.5, 3)` | `1519.333` |
+| `round(pi, 10)` · `round(2.5)` · `round(-2.5)` | `3.1415926536`, `3`, `-3` |
+| `round(1234.5, -2)` | `1200` (negative `n`: tens, hundreds…) |
+| `round(sqrt(2) + i/3, 4)` | `1.4142 + 0.3333i` (real and imaginary parts) |
+| `2279/1.5 to 3 decimals` · `1/7 rounded to 4 decimal places` | the same in words |
+| `pi to 30 digits` · `N[E, 30]` | significant digits instead of decimal places |
+
+Trailing zeros are dropped (`round(2.5, 3)` → `2.5`), as on the TI in Auto mode.
+
+## Variables and functions (`:=`)
+
+`:=` stores a value **until you delete it**, like on the TI-Nspire (and like a MATLAB workspace).
+It survives closing the app. `=` keeps its old meaning: an equation to solve, or a value for one line only.
+
+| Input | Meaning |
+|---|---|
+| `a := 3` | store 3 in `a`. From now on `2a` → `6`, `solve a x = 6` → `x = 2` |
+| `f(x) := x^2 + a` · `Define f(x) = x^2 + a` · `f[x_] := x^2` | a function: `f(4)` → `19`, `f(t)` → `t^2 + 3` |
+| `g(x, y) := x y` | several parameters: `g(2, 5)` → `10` |
+| `r := int t^2 from 0 to 3` · `s := solve 2w = 3` | store the result of a command (`9`, `3/2`) |
+| `m := [[1,2],[3,4]]` | matrices: `det m`, `m^2` |
+| `x := x + 1` | redefine using the old value |
+| `delvar a, f` · `DelVar a` · `clear a` · `Clear[a]` | delete |
+| `clear all` · `clearvars` · `clear` | delete everything |
+| `x^2 + 1 \| x = 5` · `x^2 + 1 where x = 5` | a value for this line only (TI "with" operator); nothing is stored |
+
+* The right-hand side is evaluated **once**, when you press Enter, with the values that exist then
+  (TI behaviour). A name that has no value yet stays a symbol: after `b := c + 1` and `c := 4`, `b` → `5`.
+* The variable of a command is never replaced: with `x := 2` stored, `int x^2` is still `x^3/3 + C`,
+  `d/dx x^3` is `3x^2` and `solve x^2 = 4` is `x = ±2`. Other stored names are replaced (`int a x` → `3x^2/2 + C`).
+* The live preview shows the value but stores nothing; Enter stores it.
+* Names: a letter, then letters, digits or `_` (`a`, `v0`, `mass`, `x_1`, `θ`). Built-in names
+  (`pi`, `e`, `i`, `sin`, `ans`, words like `to`, `in`, `for`…) can't be redefined.
+* Library → **Vars** lists everything stored: tap to insert a name, ✕ to delete it. Tab also completes your names.
+
+## Units
+
+`<amount> <unit> to <unit>` converts. No mode to switch: it is recognised when the text before
+`to` is an amount with a unit and the text after it is a unit. `in`, `into`, `as` and `▸` also work.
+
+| Input | Result |
+|---|---|
+| `1 mm to in` · `mm to in` | `0.03937007874 in` |
+| `227 kJ/kg to kcal/kg` · `227 kilojoules per kilogram to kilocalories per kilogram` | `54.2543021 kcal/kg` |
+| `100 °C to °F` · `100 C to F` · `-40 F to C` · `300 K to C` | temperatures (with their offsets): `212 °F`, `-40 °C`, `26.85 °C` |
+| `60 mph to km/h` · `50 km/h ▸ m/s` | `96.56064 km/h`, `13.88888889 m/s` |
+| `20 m² to ft²` · `1 kWh to MJ` · `1 atm to psi` · `1 GiB to MB` | area, energy, pressure, data |
+| `5 ft + 3 in to cm` | sums of amounts → `160.02 cm` |
+| `2279/1.5 kJ to kcal` · `sqrt(2) m to ft` · `L m to ft` | the amount is any expression, or a stored variable |
+| `1 mm to kg` | error: "Can't convert millimeter [length] to kilogram [mass]" |
+
+* Every SI prefix works with every unit (`µm`, `MJ`, `GPa`, `ns`), as do full names and plurals
+  (`kilometers per hour`), `^2`/`²`, `/` and `per`.
+* `cal`/`kcal` is the **thermochemical** calorie, 4.184 J (the food-label calorie). The
+  international-table calorie is `cal_it` (4.1868 J).
+* `C` and `F` alone mean °C and °F when converting temperatures (not coulomb / farad).
+* The result keeps the full precision in "More digits" and the copy value (and `ans`) is the
+  number alone, so `ans * 2` works. A "Conversion factor" row shows what 1 unit is.
+* Library → **Units** has the common units to tap in.
 
 ## solve
 
@@ -80,7 +152,7 @@ Any input containing `=`, `<`, `>`, `<=`, `>=` is solved automatically; `solve` 
 | `taylor series of cos x` · `series e^x at 0 order 4` | series |
 | `factor x^3 - 8` · `expand (x+1)^4` · `simplify sin(x)^2 + cos(x)^2` | algebra |
 | `partial fractions 1/(x^2-1)` | `apart` |
-| `x^2 + y where x = 3, y = 1` | substitution |
+| `x^2 + y where x = 3, y = 1` · `x^2 + y \| x = 3, y = 1` | substitution (this line only) |
 | `x^2 - 5x + 6` (bare expression) | simplified, expanded, factored, roots, derivative, integral |
 
 ## Matrices

@@ -150,7 +150,9 @@ fun CalculatorScreen(vm: CalculatorViewModel) {
                     exit = fadeOut() + slideOutVertically { it / 4 },
                 ) {
                     LibraryPanel(
+                        variables = vm.variables,
                         onPick = { vm.insert(it); showLibrary = false },
+                        onDelete = vm::deleteVariable,
                         modifier = Modifier.fillMaxWidth().padding(8.dp),
                     )
                 }

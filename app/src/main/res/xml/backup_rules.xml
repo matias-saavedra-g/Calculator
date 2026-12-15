@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 8-11 auto-backup: only the history file. -->
+<!-- Android 8-11 auto-backup: only the history and the stored variables. -->
 <full-backup-content>
     <include domain="file" path="history.json" />
+    <include domain="file" path="variables.json" />
 </full-backup-content>

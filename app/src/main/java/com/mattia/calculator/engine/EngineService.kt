@@ -71,6 +71,7 @@ class EngineService : Service() {
                         req.getString(EngineProtocol.KEY_TEXT, ""),
                         req.getString(EngineProtocol.KEY_ANS, ""),
                         req.getBoolean(EngineProtocol.KEY_QUICK, false),
+                        req.getString(EngineProtocol.KEY_DEFS, "[]"),
                     ).toString()
                     data.putString(EngineProtocol.KEY_JSON, json)
                 }

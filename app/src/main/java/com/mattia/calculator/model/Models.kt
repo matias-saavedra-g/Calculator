@@ -17,6 +17,47 @@ data class EngineReply(
     val ok: Boolean,
     val rows: List<ResultRow> = emptyList(),
     val ms: Long = 0,
+    /** Set when the input was `name := value` or `delvar name`; applied only after Enter. */
+    val store: StoreChange? = null,
+)
+
+/**
+ * A stored definition (TI-Nspire `a := 2`, `f(x) := x^2 + 1`), kept until deleted.
+ * [value] is the engine's own SymPy text (sstr), [shown] the pretty form for the UI.
+ */
+@Serializable
+data class UserVar(
+    val name: String,
+    val params: List<String> = emptyList(),
+    val value: String,
+    val shown: String = value,
+) {
+    val isFunction: Boolean get() = params.isNotEmpty()
+    /** `a` or `f(x, y)`. */
+    val head: String get() = if (isFunction) "$name(${params.joinToString(", ")})" else name
+}
+
+/** Change to the stored definitions requested by the engine. */
+@Serializable
+data class StoreChange(
+    val set: UserVar? = null,
+    val del: List<String> = emptyList(),
+    val clear: Boolean = false,
+) {
+    /** The definitions after this change; a redefined name keeps its place in the list. */
+    fun applyTo(vars: List<UserVar>): List<UserVar> = when {
+        clear -> emptyList()
+        set != null -> if (vars.any { it.name == set.name }) vars.map { if (it.name == set.name) set else it } else vars + set
+        else -> vars.filter { it.name !in del }
+    }
+}
+
+/** Document of files/variables.json. */
+@Serializable
+data class VariablesFile(
+    val app: String = "Calculator",
+    val format: Int = 1,
+    val vars: List<UserVar> = emptyList(),
 )
 
 /** One line of history, persisted in files/history.json and in exported JSON files. */

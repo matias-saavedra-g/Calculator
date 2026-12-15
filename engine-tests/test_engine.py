@@ -1,6 +1,6 @@
 """Desktop test-suite for app/src/main/python/calc_engine.py.
 
-Run (any CPython with sympy==1.14.0 / mpmath==1.3.0 installed):
+Run (CPython 3.14 with sympy==1.14.0, mpmath==1.3.0 and pint==0.26.2 installed):
     python engine-tests/test_engine.py            # assertions + summary
     python engine-tests/test_engine.py -v         # also print every result row
 """
@@ -93,16 +93,94 @@ CASES = [
     (r"\det \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}", "-2"), (r"\text{factor } x^2 - 1", "(x - 1)*(x + 1)"),
     (r"$\frac{3}{4}$", "3/4"), (r"\[ \sqrt{2}^{2} \]", "2"), (r"\lfloor 3.7 \rfloor", "3"), (r"90^\circ", "π/2"),
     (r"\sin{\frac{\pi}{6}}", "1/2"), (r"x_{1} + x_{1}", "2x_1"),
+    # ---- round(x, n): ties away from zero, exact (not banker's rounding, not binary floats)
+    ("round(2279/1.5, 3)", "1519.333"), ("round(2.5)", "3"), ("round(-2.5)", "-3"), ("round(0.125, 2)", "0.13"),
+    ("round(pi, 10)", "3.1415926536"), ("round(10^20/3, 2)", "33333333333333333333.33"),
+    ("round(1234.5, -2)", "1200"), ("round(x, 2) where x = 1/3", "0.33"), ("Round[2.567, 1]", "2.6"),
+    ("2279/1.5 to 3 decimals", "1519.333"), ("1/7 rounded to 4 decimal places", "0.1429"),
+    # ---- TI-Nspire "with" operator: a value for this line only
+    ("x^2 + 1 | x = 5", "26"), ("|x - 7| | x = 2", "5"),
+    # ---- unit conversion (Pint)
+    ("1 mm to in", "0.03937007874 in"), ("227 kJ/kg to kcal/kg", "54.2543021 kcal/kg"),
+    ("227 kilojoules per kilogram to kilocalories per kilogram", "54.2543021 kcal/kg"),
+    ("100 °C to °F", "212 °F"), ("100 C to F", "212 °F"), ("-40 F to C", "-40 °C"), ("300 K to C", "26.85 °C"),
+    ("5 in to cm", "12.7 cm"), ("5 in in cm", "12.7 cm"), ("60 mph to km/h", "96.56064 km/h"),
+    ("2279/1.5 kJ to kcal", "363.1293818 kcal"), ("mm to in", "0.03937007874 in"), ("3 µm to nm", "3000 nm"),
+    ("5 ft + 3 in to cm", "160.02 cm"), ("90° to rad", "1.570796327 rad"), ("1 kWh to MJ", "3.6 MJ"),
+    ("sqrt(2) m to ft", "4.639808276 ft"), ("20 m² to ft²", "215.2782083 ft²"), ("50 km/h ▸ m/s", "13.88888889 m/s"),
+    ("1 m into ft", "3.280839895 ft"), ("1 GiB to MB", "1073.741824 MB"),
+    # ---- `to` / `in` that are NOT unit conversions keep their meaning
+    ("255 in hex", "0xff"), ("lim x to 0 sin(x)/x", "1"),
 ]
 
 # Things that must FAIL gracefully (ok == False, no exception)
 BAD = ["garbage (((", "int", "sum", "Integrate[x^2", "ans + 1",
-       r"\frac{1}{", r"\foo x", r"\sum x", r"\lim x", r"\int_0 x dx", "1 & 2"]
+       r"\frac{1}{", r"\foo x", r"\sum x", r"\lim x", r"\int_0 x dx", "1 & 2",
+       "1 mm to kg", "round(2, 1/2)", "x :=", "pi := 3", "in := 2", "z := z + 1", "delvar", "delvar nothere"]
 
 
-def first(q, ans=""):
-    data = json.loads(E.evaluate_json(q, ans))
+def first(q, ans="", defs="[]", quick=False):
+    data = json.loads(E.evaluate_json(q, ans, quick, defs))
     return data
+
+
+# Stored definitions (`:=`). Each step: (input, substring of the first row title or None,
+# expected "store" change: "set" / "del" / "clear" / None). The app applies the change after
+# Enter and sends the list back with the next request; apply() plays that part here.
+SESSION = [
+    ("a := 3", "3", "set"), ("solve a x = 6", "x = 2", None), ("a^2 + 1", "10", None),
+    ("x := 2", "2", "set"), ("x^2 + 1", "5", None),
+    ("int x^2", "x^3/3 + C", None),            # the variable of an integral is never replaced
+    ("d/dx x^3", "3x^2", None), ("solve x^2 = 4", "x = -2,  x = 2", None),
+    ("x^2 where x = 5", "25", None), ("x^2 | x = 5", "25", None),
+    ("f(x) := x^2 + a", "f(x) = x^2 + 3", "set"), ("f(4)", "19", None), ("f(t)", "t^2 + 3", None),
+    ("g(x, y) := x y", "g(x, y) = x*y", "set"), ("g(2, 5)", "10", None),
+    ("Define h(t) = t/2", "h(t) = t/2", "set"), ("h(8)", "4", None), ("k[x_] := x^3", "k(x) = x^3", "set"), ("k(2)", "8", None),
+    ("cost := 10", "10", "set"), ("cost * 2", "20", None),              # not cos(t)
+    ("b := c + 1", "c + 1", "set"), ("c := 4", "4", "set"), ("b", "5", None),
+    ("x := x + 1", "3", "set"), ("x", "3", None),
+    ("m := [[1,2],[3,4]]", "[[1, 2], [3, 4]]", "set"), ("det m", "-2", None),
+    ("r := int t^2 from 0 to 3", "9", "set"), ("s := solve 2w = 3", "3/2", "set"),
+    ("L := 2.5", "5/2", "set"), ("L m to ft", "8.202099737 ft", None), ("round(L/3, 2)", "0.83", None),
+    ("delvar x", "Deleted x", "del"), ("x + 1", "x + 1", None), ("Clear[a]", "Deleted a", "del"),
+    ("clear all", "Deleted all", "clear"), ("y + 1", "y + 1", None),
+]
+
+
+def apply(defs, store):
+    if not store:
+        return defs
+    if "set" in store:
+        return [d for d in defs if d["name"] != store["set"]["name"]] + [store["set"]]
+    if "del" in store:
+        return [d for d in defs if d["name"] not in store["del"]]
+    return [] if store.get("clear") else defs
+
+
+def run_session():
+    fails, defs = 0, []
+    for q, want, change in SESSION:
+        d = first(q, defs=json.dumps(defs))
+        title = d["rows"][0]["t"] if d["rows"] else "<no rows>"
+        got = next(iter(d.get("store", {})), None)
+        ok = d["ok"] and (want is None or want in title) and got == change
+        if not ok:
+            fails += 1
+            print("✗ %-36s -> %s  (store %s, expected %r / %s)" % (q, title, d.get("store"), want, change))
+        elif VERBOSE:
+            print("  %-36s -> %s" % (q, title))
+        defs = apply(defs, d.get("store"))
+    # the live preview reports the change too (the app applies it only after Enter) and says so
+    d = first("q := 7", quick=True)
+    if not (d["ok"] and d["store"]["set"]["name"] == "q" and "Enter" in d["rows"][0]["s"]):
+        fails += 1
+        print("✗ preview of a definition:", d)
+    # a broken stored entry is skipped, the rest still works
+    d = first("p + 1", defs=json.dumps([{"name": "bad", "params": [], "value": "(("}, {"name": "p", "value": "1"}]))
+    if not (d["ok"] and d["rows"][0]["t"] == "2"):
+        fails += 1
+        print("✗ broken stored entry:", d)
+    return fails, len(SESSION) + 2
 
 
 def main():
@@ -142,7 +220,9 @@ def main():
     if not any("Derivative" in r["s"] for r in d["rows"]):
         fails += 1
         print("✗ full mode missing extras")
-    print("\n%d cases, %d failures, %.1f s" % (len(CASES) + len(BAD) + 3, fails, time.time() - t_all))
+    session_fails, session_cases = run_session()
+    fails += session_fails
+    print("\n%d cases, %d failures, %.1f s" % (len(CASES) + len(BAD) + 3 + session_cases, fails, time.time() - t_all))
     sys.exit(1 if fails else 0)
 
 

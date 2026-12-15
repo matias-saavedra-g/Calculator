@@ -15,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import com.mattia.calculator.engine.EngineClient
 import com.mattia.calculator.engine.EngineStatus
 import com.mattia.calculator.history.HistoryStore
+import com.mattia.calculator.history.VariableStore
 import com.mattia.calculator.input.Completion
 import com.mattia.calculator.input.Completions
 import com.mattia.calculator.input.Ghost
@@ -22,6 +23,8 @@ import com.mattia.calculator.input.Library
 import com.mattia.calculator.model.EngineResult
 import com.mattia.calculator.model.HistoryEntry
 import com.mattia.calculator.model.ResultRow
+import com.mattia.calculator.model.StoreChange
+import com.mattia.calculator.model.UserVar
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +41,7 @@ data class Preview(val rows: List<ResultRow> = emptyList(), val ok: Boolean = tr
 class CalculatorViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = HistoryStore(app)
+    private val varStore = VariableStore(app)
     private val engine = EngineClient(app, viewModelScope)
     val engineStatus: StateFlow<EngineStatus> = engine.status
 
@@ -53,11 +57,18 @@ class CalculatorViewModel(app: Application) : AndroidViewModel(app) {
     var pending by mutableStateOf<String?>(null)
         private set
 
+    /** Stored definitions (`a := 2`, `f(x) := x^2`), in the order they were first defined. */
+    var variables by mutableStateOf<List<UserVar>>(emptyList())
+        private set
+
+    /** What the engine receives as `defs` with every request. */
+    private val defsJson by derivedStateOf { VariableStore.toEngineJson(variables) }
+
     /** Distinct inputs, newest first: source of fish-style suggestions and ↑/↓. */
     private val historyInputs by derivedStateOf { history.asReversed().map { it.input }.distinct() }
 
     val suggestions: List<Completion> by derivedStateOf {
-        Completions.suggest(input.text.toString(), input.selection.end)
+        Completions.suggest(input.text.toString(), input.selection.end, extra = Completions.forVariables(variables))
     }
 
     val ghost: Ghost? by derivedStateOf {
@@ -77,25 +88,29 @@ class CalculatorViewModel(app: Application) : AndroidViewModel(app) {
     init {
         engine.start()
         viewModelScope.launch { history = store.load() }
+        viewModelScope.launch { variables = varStore.load() }
         startPreview()
     }
 
     @OptIn(FlowPreview::class)
     private fun startPreview() = viewModelScope.launch {
-        snapshotFlow { input.text.toString() }
-            .distinctUntilChanged()
-            .also { flow ->
-                // Typing anything (other than our own ↑/↓ edits) ends history navigation.
-                launch { flow.collect { if (it != navText) { navPrefix = null; navIndex = -1; navText = null } } }
+        // Typing anything (other than our own ↑/↓ edits) ends history navigation.
+        launch {
+            snapshotFlow { input.text.toString() }.distinctUntilChanged().collect {
+                if (it != navText) { navPrefix = null; navIndex = -1; navText = null }
             }
+        }
+        // The preview also follows the definitions (deleting `a` in the library updates `2a`).
+        snapshotFlow { input.text.toString() to defsJson }
+            .distinctUntilChanged()
             .debounce(PREVIEW_DEBOUNCE_MS)
-            .collectLatest { q ->
+            .collectLatest { (q, defs) ->
                 if (q.isBlank()) {
                     preview = Preview()
                     return@collectLatest
                 }
                 preview = preview.copy(busy = true)
-                preview = when (val r = engine.evaluate(q, lastAnswer(), quick = true, timeoutMs = PREVIEW_TIMEOUT_MS)) {
+                preview = when (val r = engine.evaluate(q, lastAnswer(), defs, quick = true, timeoutMs = PREVIEW_TIMEOUT_MS)) {
                     is EngineResult.Done -> Preview(r.reply.rows, r.reply.ok)
                     EngineResult.Timeout -> Preview(listOf(ResultRow("…", "Taking long; press Enter to compute it fully")), ok = false)
                     is EngineResult.Failed -> Preview(emptyList(), ok = false)
@@ -174,7 +189,9 @@ class CalculatorViewModel(app: Application) : AndroidViewModel(app) {
         replaceInput("")
         viewModelScope.launch {
             val started = System.currentTimeMillis()
-            val entry = when (val r = engine.evaluate(q, lastAnswer(), quick = false, timeoutMs = SUBMIT_TIMEOUT_MS)) {
+            val r = engine.evaluate(q, lastAnswer(), defsJson, quick = false, timeoutMs = SUBMIT_TIMEOUT_MS)
+            if (r is EngineResult.Done && r.reply.ok) r.reply.store?.let { applyStore(it) }
+            val entry = when (r) {
                 is EngineResult.Done -> HistoryEntry(newId(), q, r.reply.rows.ifEmpty { listOf(ResultRow("—", "No result")) }, r.reply.ok, started, r.reply.ms)
                 EngineResult.Timeout -> HistoryEntry(newId(), q, listOf(ResultRow("Timed out", "Gave up after ${SUBMIT_TIMEOUT_MS / 1000} s; the engine was restarted", "")), false, started, SUBMIT_TIMEOUT_MS)
                 is EngineResult.Failed -> HistoryEntry(newId(), q, listOf(ResultRow("Engine error", r.message, "")), false, started)
@@ -188,6 +205,18 @@ class CalculatorViewModel(app: Application) : AndroidViewModel(app) {
     /** `ans` = copy value of the newest successful result. */
     private fun lastAnswer(): String =
         history.lastOrNull { it.ok && it.rows.isNotEmpty() && it.rows[0].copy.isNotBlank() }?.rows?.get(0)?.copy.orEmpty()
+
+    // ------------------------------------------------------------------ variables
+    private suspend fun applyStore(change: StoreChange) {
+        variables = change.applyTo(variables)
+        runCatching { varStore.save(variables) }.onFailure { _messages.send("Could not save variables: ${it.message}") }
+    }
+
+    /** Library ✕ button: same as typing `delvar name`. */
+    fun deleteVariable(name: String) = viewModelScope.launch {
+        applyStore(StoreChange(del = listOf(name)))
+        _messages.send("Deleted $name")
+    }
 
     // ------------------------------------------------------------------ history
     fun useEntry(e: HistoryEntry) = setText(e.input)

@@ -95,6 +95,16 @@ fun InputPanel(
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        // 2279/3 shows its decimal too (and 2279/1.5 its exact fraction) without Enter
+                        companionOf(preview)?.let { (sign, value) ->
+                            Text(
+                                "$sign $value".trim(),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         if (first.subtitle.isNotBlank()) {
                             Text(first.subtitle, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -119,6 +129,17 @@ fun InputPanel(
                 }
             }
         }
+    }
+}
+
+/** The second form of a number result: (≈, decimal) under an exact answer, (=, fraction) under a decimal one. */
+internal fun companionOf(preview: Preview): Pair<String, String>? {
+    if (!preview.ok) return null
+    val second = preview.rows.getOrNull(1) ?: return null
+    return when (second.subtitle) {
+        "Decimal approximation" -> (if ('≈' in second.title) "" else "≈") to second.title   // solve: "x ≈ 1.41"
+        "Exact form" -> "=" to second.title
+        else -> null
     }
 }
 

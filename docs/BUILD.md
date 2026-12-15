@@ -35,7 +35,7 @@ compile `.pyc`.
 Engine tests:
 
 ```nu
-py -3.14 -m venv .venv; .venv/Scripts/python -m pip install sympy==1.14.0 mpmath==1.3.0
+py -3.14 -m venv .venv; .venv/Scripts/python -m pip install sympy==1.14.0 mpmath==1.3.0 pint==0.26.2
 .venv/Scripts/python engine-tests/test_engine.py -v
 ```
 
@@ -75,7 +75,7 @@ py -3.14 -m venv .venv; .venv/Scripts/python -m pip install sympy==1.14.0 mpmath
 
 ## How it was verified
 
-* `engine-tests/test_engine.py`: 122/122 pass, plus all 48 examples shown in the app.
+* `engine-tests/test_engine.py`: 265/265 pass, plus all 48 examples shown in the app.
 * Kotlin unit tests: 16/16 pass.
 * Android 17 emulator (API 37, x86_64 build of the same code), **debug and minified release**: launch,
   engine start, live preview, Enter, history persistence (`files/history.json`), ghost suggestion + Tab,
