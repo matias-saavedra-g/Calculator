@@ -127,6 +127,7 @@ Any input containing `=`, `<`, `>`, `<=`, `>=` is solved automatically; `solve` 
 | Input | Result |
 |---|---|
 | `2x + 2 = 0`, `solve x^2 - 4 = 0` | `x = -1`;  `x = -2,  x = 2` |
+| `(5.51 + x) 0.5 = 6`, `x^2 = 2` | `x = 649/100` with `x ≈ 6.49` under it: every answer that is not a whole number also shows its decimal |
 | `solve x^2 = 4 for x`, `ax^2 + bx + c = 0 for x` | choose the variable |
 | `x^2 + y^2 = 25, x - y = 1` | systems (comma or `and`) |
 | `x^2 < 4`, `2x + 3 >= 7` | inequalities: `-2 < x < 2` plus interval notation |

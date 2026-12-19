@@ -265,7 +265,17 @@ def main():
     if not any("Derivative" in r["s"] for r in d["rows"]):
         fails += 1
         print("✗ full mode missing extras")
+    # every non-integer solution gets a decimal row, fractions included; integers do not
+    approx_cases = [("(5.51 + x) 0.5 = 6", "x ≈ 6.49"), ("x + y = 1, x - y = 0.5", "x ≈ 0.75,  y ≈ 0.25"),
+                    ("x^2 = -1/4", "x ≈ -0.5i,  x ≈ 0.5i"), ("2x + 2 = 0", None)]
+    for q, want in approx_cases:
+        rows = first(q)["rows"]
+        got = rows[1]["t"] if len(rows) > 1 and rows[1]["s"] == "Decimal approximation" else None
+        if got != want:
+            fails += 1
+            print("✗ decimal row of %r: %r (expected %r)" % (q, got, want))
     session_fails, session_cases = run_session()
+    session_cases += len(approx_cases)
     fails += session_fails
     cur_fails, cur_cases = run_currency()
     fails += cur_fails

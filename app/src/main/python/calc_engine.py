@@ -792,11 +792,17 @@ def dec(e, digits=10):
     s = sp.sstr(sp.N(e, digits))
     s = re.sub(r"(\.\d*?[1-9])0+(?!\d)", r"\1", s)
     s = re.sub(r"\.0+(?!\d)", "", s)
-    return pretty(s)
+    return re.sub(r"(\d)\*i\b", r"\1i", pretty(s))      # 0.5*I -> 0.5i
 
 
 def is_exact_simple(e):
     return isinstance(e, sp.Basic) and (e.is_Integer or e.is_Float)
+
+
+def needs_approx(e):
+    """Whether a number reads differently as a decimal: 649/100, √2, π/4, but not 7 or 2.5
+    already written as a float. Fractions count, so every exact answer gets its decimal."""
+    return isinstance(e, sp.Basic) and e.is_number and fmt(e) != dec(e)
 
 
 def row(title, sub, copy=None):
@@ -920,7 +926,7 @@ def do_solve(text, vars_text=None):
     for k, d in enumerate(sols[:6]):
         title = ",  ".join("%s = %s" % (v, fmt(sp.simplify(d[v]))) for v in want if v in d)
         rows.append(row(title, interp if k == 0 else "Solution %d of %d" % (k + 1, len(sols))))
-        if any(d[v].is_number and not d[v].is_Rational for v in d):
+        if any(needs_approx(d[v]) for v in d):
             rows.append(row(",  ".join("%s ≈ %s" % (v, dec(d[v])) for v in want if v in d), "Decimal approximation"))
     return rows
 
@@ -961,7 +967,7 @@ def solve_one(eq, v, interp):
 
     ugly = any(s.has(sp.CRootOf) for s in sols)
     exact = ["%s = %s" % (v, fmt(s)) for s in sols]
-    numeric = any(s.is_number and not all(p.is_Rational for p in s.as_real_imag()) for s in sols)
+    numeric = any(needs_approx(s) for s in sols)
     approx = ",  ".join("%s ≈ %s" % (v, dec(s)) for s in sols) if numeric else None
     joined = ",  ".join(exact)
     if ugly:
