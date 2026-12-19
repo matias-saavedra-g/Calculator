@@ -13,10 +13,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -63,8 +64,11 @@ fun HistoryList(
         reverseLayout = true,
         contentPadding = PaddingValues(vertical = 8.dp),
     ) {
-        if (pending != null) item(key = "pending") { PendingItem(pending) }
-        items(newestFirst, key = { it.id }) { e -> HistoryItem(e, onUse, onCopy, onDelete) }
+        // reverseLayout: each item draws the line on its top edge, so lines fall between entries only
+        if (pending != null) item(key = "pending") { PendingItem(pending, separated = newestFirst.isNotEmpty()) }
+        itemsIndexed(newestFirst, key = { _, e -> e.id }) { i, e ->
+            HistoryItem(e, separated = i < newestFirst.lastIndex, onUse, onCopy, onDelete)
+        }
     }
 }
 
@@ -72,6 +76,7 @@ fun HistoryList(
 @Composable
 private fun HistoryItem(
     e: HistoryEntry,
+    separated: Boolean,
     onUse: (HistoryEntry) -> Unit,
     onCopy: (String) -> Unit,
     onDelete: (HistoryEntry) -> Unit,
@@ -80,6 +85,7 @@ private fun HistoryItem(
     val haptics = LocalHapticFeedback.current
     val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth()) {
+        if (separated) EntryDivider(Modifier.align(Alignment.TopCenter))
         Column(
             Modifier
                 .fillMaxWidth()
@@ -89,7 +95,7 @@ private fun HistoryItem(
                     onClickLabel = "Edit this calculation",
                     onLongClickLabel = "Copy or delete",
                 )
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.End,
         ) {
             Text(
@@ -105,7 +111,7 @@ private fun HistoryItem(
                 }
             }
             e.rows.drop(1).take(4).forEach { r ->
-                Spacer(Modifier.height(6.dp))
+                RowDivider()
                 Text(r.title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface, textAlign = TextAlign.End)
                 if (r.subtitle.isNotBlank()) Text(r.subtitle, style = MaterialTheme.typography.labelSmall, color = colors.outline, textAlign = TextAlign.End)
             }
@@ -124,12 +130,31 @@ private fun HistoryItem(
 }
 
 @Composable
-private fun PendingItem(input: String) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), horizontalAlignment = Alignment.End) {
-        Text(input, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(10.dp))
-        LinearProgressIndicator(Modifier.width(96.dp))
+private fun PendingItem(input: String, separated: Boolean) {
+    Column(Modifier.fillMaxWidth()) {
+        if (separated) EntryDivider()
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), horizontalAlignment = Alignment.End) {
+            Text(input, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(Modifier.width(96.dp))
+        }
     }
+}
+
+/** Full-width hairline between two calculations. */
+@Composable
+private fun EntryDivider(modifier: Modifier = Modifier) {
+    HorizontalDivider(modifier.padding(horizontal = 12.dp), thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+/** Fainter, shorter line between the result rows of one calculation (exact form, decimal, steps…). */
+@Composable
+private fun RowDivider() {
+    HorizontalDivider(
+        Modifier.padding(start = 96.dp, top = 6.dp, bottom = 6.dp),
+        thickness = 1.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+    )
 }
 
 @Composable
