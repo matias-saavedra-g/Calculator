@@ -72,7 +72,7 @@ Download the signed APK (arm64 phones, Android 8.0+, targets Android 17) from th
 or with the phone connected over USB (Nushell):
 
 ```nu
-^adb install -r Calculator-1.3.0.apk
+^adb install -r Calculator-1.3.1.apk
 ```
 
 ## Build
